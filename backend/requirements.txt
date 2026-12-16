@@ -1,0 +1,13 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+opencv-python-headless>=4.9
+numpy>=1.26
+pymupdf>=1.24
+zxing-cpp>=2.2
+defusedxml>=0.7
+pillow>=10.0
+
+# OCR engine (heavy, ~1-2 GB RAM once loaded)
+paddlepaddle>=3.0
+paddleocr>=3.0

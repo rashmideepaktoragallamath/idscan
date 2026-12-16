@@ -1,0 +1,230 @@
+"""Aadhaar reader.
+
+Two sources, best first:
+  1. QR code  - the secure QR (new cards, e-Aadhaar) or the old XML QR.
+  2. OCR text - printed text read by PaddleOCR.
+
+Privacy: the full Aadhaar number is never returned. Only 'XXXX XXXX 1234'.
+Note: this reads and sanity-checks the data. It does NOT prove the card is genuine
+(that needs UIDAI's digital-signature check, a later step).
+"""
+import gzip
+import re
+import zlib
+
+import defusedxml.ElementTree as ET
+
+from ..validators import is_valid_aadhaar, mask_aadhaar
+
+# Order of the text fields inside the secure QR, after the indicator byte.
+_SECURE_FIELDS = [
+    "reference_id", "name", "dob", "gender", "care_of", "district", "landmark",
+    "house", "location", "pincode", "post_office", "state", "street",
+    "sub_district", "vtc",
+]
+
+
+# ----------------------------------------------------------------- QR parsing
+def parse_qr_text(text: str) -> dict | None:
+    """Try both QR formats. Returns raw fields, or None if it is not an Aadhaar QR."""
+    text = text.strip()
+    if text.startswith("<") and "uid" in text.lower():
+        return _parse_xml_qr(text)
+    if text.isdigit() and len(text) > 200:
+        return _parse_secure_qr(text)
+    return None
+
+
+def _parse_secure_qr(text: str) -> dict | None:
+    try:
+        n = int(text)
+        raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        data = zlib.decompress(raw, 16 + zlib.MAX_WBITS)  # gzip
+    except (ValueError, OverflowError, zlib.error, EOFError, gzip.BadGzipFile):
+        return None
+
+    # The photo comes after the text fields, so only split the first part.
+    parts = data.split(b"\xff", len(_SECURE_FIELDS) + 3)
+    if len(parts) < 4:
+        return None
+
+    # Newer QR codes start with a version tag such as b"V2", then the indicator.
+    start = 2 if parts[0][:1] in (b"V", b"v") else 1
+    values = [p.decode("utf-8", errors="replace").strip() for p in parts[start:start + len(_SECURE_FIELDS)]]
+    fields = dict(zip(_SECURE_FIELDS, values))
+    if not fields.get("name") or not re.fullmatch(r"\d{2}-\d{2}-\d{4}|\d{4}", fields.get("dob", "")):
+        return None
+
+    last4 = fields["reference_id"][:4]
+    fields["last4"] = last4 if last4.isdigit() else ""
+    fields["_format"] = "secure_qr"
+    return fields
+
+
+def _parse_xml_qr(text: str) -> dict | None:
+    try:
+        root = ET.fromstring(text)
+    except Exception:
+        return None
+    a = root.attrib
+    uid = a.get("uid", "")
+    if not uid:
+        return None
+    return {
+        "name": a.get("name", ""),
+        "dob": a.get("dob") or a.get("yob", ""),
+        "gender": {"M": "Male", "F": "Female", "T": "Transgender"}.get(a.get("gender", "").upper()[:1], a.get("gender", "")),
+        "care_of": a.get("co", ""),
+        "house": a.get("house", ""),
+        "street": a.get("street", ""),
+        "landmark": a.get("lm", ""),
+        "location": a.get("loc", ""),
+        "vtc": a.get("vtc", ""),
+        "post_office": a.get("po", ""),
+        "sub_district": a.get("subdist", ""),
+        "district": a.get("dist", ""),
+        "state": a.get("state", ""),
+        "pincode": a.get("pc", ""),
+        "last4": uid[-4:],
+        "_full_uid_valid": is_valid_aadhaar(uid),  # checked here, never returned
+        "_format": "xml_qr",
+    }
+
+
+def _address(f: dict) -> str:
+    keys = ["care_of", "house", "street", "landmark", "location", "vtc",
+            "post_office", "sub_district", "district", "state"]
+    parts = [f.get(k, "").strip() for k in keys]
+    addr = ", ".join(p for p in parts if p)
+    if f.get("pincode"):
+        addr += f" - {f['pincode']}"
+    return addr
+
+
+def result_from_qr(fields: dict) -> dict:
+    return {
+        "source": "qr",
+        "fields": {
+            "name": fields.get("name", ""),
+            "dob": fields.get("dob", ""),
+            "gender": fields.get("gender", ""),
+            "aadhaar_number": f"XXXX XXXX {fields['last4']}" if fields.get("last4") else "",
+            "address": _address(fields),
+            "pincode": fields.get("pincode", ""),
+        },
+        "checks": {
+            "qr_format": fields["_format"],
+            # The QR gives only the last 4 digits (secure QR), so the checksum can't run.
+            "aadhaar_checksum": (
+                "valid" if fields.get("_full_uid_valid") else
+                "invalid" if "_full_uid_valid" in fields else "not_available"
+            ),
+            "signature_verified": False,
+        },
+        "warnings": [],
+    }
+
+
+# ------------------------------------------------------------------ OCR text
+_NUMBER = re.compile(r"(?<!\d)(?<!\d )(\d{4}) ?(\d{4}) ?(\d{4})(?! ?\d)")
+_VID = re.compile(r"VID\s*[:\-]?\s*((?:\d{4}\s?){4})", re.I)
+_DOB = re.compile(
+    r"(?:DOB|D\.O\.B|Date\s*of\s*Birth|जन्म\s*तिथि)\s*[:\-]?\s*(\d{2}\s?[/\-]\s?\d{2}\s?[/\-]\s?\d{4})", re.I)
+_ANY_DATE = re.compile(r"(?<!\d)(\d{2}[/\-]\d{2}[/\-]\d{4})(?!\d)")
+_YOB = re.compile(r"(?:Year\s*of\s*Birth|YOB)\s*[:\-]?\s*(\d{4})", re.I)
+_GENDER = re.compile(r"\b(MALE|FEMALE|TRANSGENDER)\b", re.I)
+_NOT_A_NAME = re.compile(
+    r"government|india|authority|unique|identification|uidai|aadhaar|aadhar|address|"
+    r"enrol|download|issue|vid|dob|birth|male|female|help|www|\.gov|\.in\b|mera|signature",
+    re.I)
+
+
+def _looks_like_name(line: str) -> bool:
+    letters = re.sub(r"[^A-Za-z ]", "", line).strip()
+    if len(letters) < 3 or _NOT_A_NAME.search(line):
+        return False
+    # mostly letters, no digits
+    return not re.search(r"\d", line) and len(letters) >= 0.8 * len(line.strip())
+
+
+def parse_text(lines: list[str]) -> dict:
+    """Pull Aadhaar fields out of OCR lines."""
+    warnings: list[str] = []
+    text = "\n".join(lines)
+
+    # Aadhaar number: prefer one that passes the checksum.
+    candidates = ["".join(m.groups()) for m in _NUMBER.finditer(text)]
+    valid = [c for c in candidates if is_valid_aadhaar(c)]
+    number = valid[0] if valid else (candidates[0] if candidates else "")
+    checksum = "valid" if valid else ("invalid" if candidates else "not_found")
+    if checksum == "invalid":
+        warnings.append("The Aadhaar number did not pass the checksum. A digit may be misread.")
+    if not number:
+        warnings.append("No 12-digit Aadhaar number was found.")
+
+    # Date of birth
+    dob = ""
+    dob_line = -1
+    m = _DOB.search(text)
+    if m:
+        dob = re.sub(r"\s", "", m.group(1)).replace("-", "/")
+    else:
+        m2 = _ANY_DATE.search(text)
+        if m2:
+            dob = m2.group(1).replace("-", "/")
+        else:
+            m3 = _YOB.search(text)
+            if m3:
+                dob = m3.group(1)
+    if dob:
+        for i, ln in enumerate(lines):
+            if dob.replace("/", "") in re.sub(r"[\s/\-]", "", ln):
+                dob_line = i
+                break
+
+    # Gender
+    gender = ""
+    g = _GENDER.search(text)
+    if g:
+        gender = g.group(1).capitalize()
+    elif "महिला" in text:
+        gender = "Female"
+    elif "पुरुष" in text:
+        gender = "Male"
+
+    # Name: the English line just above the DOB line.
+    name = ""
+    if dob_line > 0:
+        for ln in reversed(lines[max(0, dob_line - 3):dob_line]):
+            if _looks_like_name(ln):
+                name = re.sub(r"\s+", " ", ln).strip()
+                break
+    if not name:
+        warnings.append("Name could not be located reliably. Please check it.")
+    if not dob:
+        warnings.append("Date of birth was not found.")
+
+    vid = _VID.search(text)
+
+    return {
+        "source": "ocr",
+        "fields": {
+            "name": name,
+            "dob": dob,
+            "gender": gender,
+            "aadhaar_number": mask_aadhaar(number) if number else "",
+            "vid": ("XXXX XXXX XXXX " + re.sub(r"\D", "", vid.group(1))[-4:]) if vid else "",
+        },
+        "checks": {
+            "aadhaar_checksum": checksum,
+            "signature_verified": False,
+        },
+        "warnings": warnings,
+    }
+
+
+def looks_like_aadhaar(text: str) -> bool:
+    t = text.lower()
+    return any(k in t for k in ("aadhaar", "aadhar", "uidai", "आधार", "unique identification")) or bool(
+        _NUMBER.search(text) and ("government of india" in t or "भारत सरकार" in t)
+    )
