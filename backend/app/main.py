@@ -57,7 +57,7 @@ async def scan_document(file: UploadFile = File(...), password: str | None = For
         except imaging.ScanError as e:
             raise HTTPException(422, detail={"code": e.code, "message": e.message})
         except Exception as e:
-            log.error("scan failed: %s", type(e).__name__)
+            log.exception("scan failed")
             raise HTTPException(500, "Something went wrong while reading the document.")
         finally:
             del data
