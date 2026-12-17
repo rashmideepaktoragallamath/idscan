@@ -39,6 +39,7 @@ def scan_images(images: list[np.ndarray]) -> dict:
     for img in images:
         lines += ocr.read_lines(imaging.for_ocr(img))
     text = "\n".join(lines)
+    print("FIRST 150 CHARS OF OCR TEXT:", text[:150]) 
 
     doc_type = detect.detect(text, lines)
     reader = _READERS.get(doc_type)
