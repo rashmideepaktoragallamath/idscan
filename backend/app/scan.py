@@ -16,15 +16,11 @@ _READERS = {
 
 
 def scan_images(images: list[np.ndarray]) -> dict:
-    # 1) Aadhaar QR first. A real card's QR may be unreadable or in a format
-    #    the parser has not seen. That must NOT kill the scan -> fall to OCR.
+  
+        # 1) Aadhaar QR first. Try text QR, then Secure QR binary.
     for img in images:
-        try:
-            qr_texts = list(qr.read_qr_texts(img))
-        except Exception as e:
-            logger.warning("QR decode failed: %s", type(e).__name__)  # no card text in logs
-            continue
-        for text in qr_texts:
+        # Try standard text/XML QR first
+        for text in qr.read_qr_texts(img):
             try:
                 fields = aadhaar.parse_qr_text(text)
                 if fields:
@@ -32,7 +28,19 @@ def scan_images(images: list[np.ndarray]) -> dict:
                     out.update(document_type="aadhaar", supported=True)
                     return out
             except Exception as e:
-                logger.warning("QR parse failed: %s", type(e).__name__)
+                logger.warning("Text QR parse failed: %s", type(e).__name__)
+
+        # Try Secure QR v2/v3 (binary format)
+        try:
+            raw = qr.read_qr_raw_bytes(img)
+            if raw:
+                secure_fields = aadhaar.parse_secure_qr(raw)
+                if secure_fields:
+                    out = aadhaar.result_from_qr(secure_fields)
+                    out.update(document_type="aadhaar", supported=True)
+                    return out
+        except Exception as e:
+            logger.warning("Secure QR failed: %s", type(e).__name__)
 
     # 2) Read the printed text, work out which ID it is, and use that ID's reader.
     lines: list[str] = []

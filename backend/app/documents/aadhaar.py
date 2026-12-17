@@ -229,3 +229,14 @@ def looks_like_aadhaar(text: str) -> bool:
     return any(k in t for k in ("aadhaar", "aadhar", "uidai", "आधार", "unique identification")) or bool(
         _NUMBER.search(text) and ("government of india" in t or "भारत सरकार" in t)
     )
+def parse_secure_qr(raw_bytes: bytes) -> dict | None:
+    """Parse UIDAI Secure QR v2/v3 binary format. Returns field dict or None."""
+    import logging
+    logger = logging.getLogger("idscan.secure_qr")
+    
+    # Log first 50 bytes as hex for debugging (safe - no PII)
+    logger.info(f"Secure QR raw bytes (first 50): {raw_bytes[:50].hex()}")
+    
+    # TODO: Implement actual decryption once we have sample bytes
+    # For now, return None to fall back to OCR
+    return None
