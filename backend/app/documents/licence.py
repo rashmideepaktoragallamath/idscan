@@ -1,0 +1,192 @@
+"""Indian driving licence reader (printed text -> fields).
+
+Layouts differ by state and by year, so this reads by LABELS (Name, DOB, Valid Till...)
+and by patterns (licence number, dates, blood group), never by position.
+"""
+import re
+from datetime import date
+
+from .common import DATE_RE, clean_name, find_date, find_labeled, looks_like_name, parse_date
+
+STATE_CODES = {
+    "AN", "AP", "AR", "AS", "BR", "CG", "CH", "DD", "DL", "DN", "GA", "GJ", "HP", "HR", "JH", "JK",
+    "KA", "KL", "LA", "LD", "MH", "ML", "MN", "MP", "MZ", "NL", "OD", "OR", "PB", "PY", "RJ", "SK",
+    "TG", "TN", "TR", "TS", "UA", "UK", "UP", "WB",
+}
+
+# e.g. KA01 20110012345, KA-0120110012345, DL-0420110149646
+DL_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{2})[\s\-/]?(\d{2})[\s\-/]?((?:19|20)\d{2})[\s\-/]?(\d{7})(?!\d)")
+DL_LABEL = re.compile(r"(?:d\.?\s?l\.?\s*(?:no|number)|licen[cs]e\s*(?:no|number)|dl\s*no)\s*[.:\-]*", re.I)
+
+_NAME = re.compile(r"^\W*name\b\s*[:\-]?\s*", re.I)
+_REL = re.compile(
+    r"(?:s\s*/\s*d\s*/\s*w|son\s*/\s*daughter\s*/\s*wife|father\s*/\s*husband|s/o|d/o|w/o|son\s+of|daughter\s+of|wife\s+of)"
+    r"(?:\s*of|\s*name)?\s*[:\-]?", re.I)
+_DOB = re.compile(r"date\s*of\s*birth|\bd\.?o\.?b\.?\b", re.I)
+_ISSUE = re.compile(r"date\s*of\s*(?:first\s*)?issue|\bd\.?o\.?i\.?\b|issue\s*date|issued\s*on", re.I)
+_VALID_TR = re.compile(r"valid\w*\s*(?:till|upto|up\s*to)?\s*\(\s*(?:t\.?r\.?|transport)\s*\)", re.I)
+_ADDRESS = re.compile(r"^\W*address\b\s*[:\-]?\s*", re.I)
+_BLOOD_LABEL = re.compile(r"blood\s*group|\bb\.?g\.?\b", re.I)
+_BLOOD = re.compile(r"(?<![A-Za-z])(AB|A|B|O)\s*(\+|-|POS(?:ITIVE)?|NEG(?:ATIVE)?)(?:\s*VE)?(?![A-Za-z])", re.I)
+_COV_LABEL = re.compile(r"class\s*of\s*vehicles?|\bc\.?o\.?v\.?\b", re.I)
+_COV_TOKENS = re.compile(
+    r"\b(MCWOG|MCWG|MCEX50CC|MC\s?EX50CC|LMV(?:[-\s]?(?:NT|TR))?|HMV|HGMV|HPMV|HTV|MGV|TRANS|FVG|ADPV|"
+    r"M\.?\s?CYCL(?:E)?|MCYCL|LMVNT|TRACTOR|E-?RICKSHAW|E-?CART)\b", re.I)
+_PIN = re.compile(r"(?<!\d)[1-9]\d{5}(?!\d)")
+_ANY_LABEL = re.compile(
+    r"^\W*(?:name\b|address\b|blood\b|date\b|valid|d\.?o\.?[bi]\b|cov\b|class\s*of|s\s*/\s*d\s*/\s*w|son\s*(?:/|of)|daughter\s*(?:/|of)|wife\s+of|father\b|issued|licen|dl\b)",
+    re.I)
+
+
+def normalise_number(m: re.Match) -> str:
+    return f"{m.group(1)}{m.group(2)} {m.group(3)}{m.group(4)}"
+
+
+def find_dl_number(text: str) -> tuple[str, bool]:
+    """Return (number, state_code_is_valid). Prefers a number next to a 'DL No' label."""
+    upper = text.upper()
+    for m in DL_LABEL.finditer(upper):
+        seg = upper[m.end(): m.end() + 30]
+        mm = DL_RE.search(seg)
+        if mm:
+            return normalise_number(mm), mm.group(1) in STATE_CODES
+    candidates = [m for m in DL_RE.finditer(upper)]
+    for mm in candidates:
+        if mm.group(1) in STATE_CODES:
+            return normalise_number(mm), True
+    if candidates:
+        return normalise_number(candidates[0]), False
+    return "", False
+
+
+def _validity(lines: list[str]) -> tuple[str, str]:
+    """Return (non_transport, transport) validity dates."""
+    nt = tr = ""
+    for i, line in enumerate(lines):
+        if not re.search(r"valid", line, re.I):
+            continue
+        d = find_date(line)
+        if not d and i + 1 < len(lines) and not _ANY_LABEL.search(lines[i + 1]):
+            d = find_date(lines[i + 1])
+        if not d:
+            continue
+        if _VALID_TR.search(line):
+            tr = tr or d
+        else:
+            nt = nt or d
+    return nt, tr
+
+
+def _is_date(s: str) -> bool:
+    return bool(DATE_RE.search(s))
+
+
+def _address(lines: list[str]) -> str:
+    for i, line in enumerate(lines):
+        m = _ADDRESS.search(line)
+        if not m:
+            continue
+        parts = []
+        first = line[m.end():].strip()
+        if first:
+            parts.append(first)
+        for nxt in lines[i + 1: i + 5]:
+            if parts and _ANY_LABEL.search(nxt):
+                break
+            parts.append(nxt.strip())
+            if _PIN.search(nxt):
+                break
+        addr = re.sub(r"\s+", " ", ", ".join(p for p in parts if p)).strip(" ,")
+        return addr
+    return ""
+
+
+def parse_text(lines: list[str]) -> dict:
+    warnings: list[str] = []
+    text = "\n".join(lines)
+
+    number, state_ok = find_dl_number(text)
+    if not number:
+        warnings.append("No driving licence number was found.")
+    elif not state_ok:
+        warnings.append("The state code in the licence number is not recognised. A character may be misread.")
+
+    # Name and relative's name (labels first)
+    rel, rel_i = find_labeled(lines, _REL, looks_like_name)
+    name = ""
+    for i, line in enumerate(lines):
+        if _REL.search(line):
+            continue
+        m = _NAME.search(line)
+        if not m:
+            continue
+        rest = line[m.end():].strip()
+        if rest and looks_like_name(rest):
+            name = rest
+            break
+        for j in range(i + 1, min(i + 3, len(lines))):
+            if looks_like_name(lines[j]) and not _REL.search(lines[j]):
+                name = lines[j]
+                break
+        if name:
+            break
+    name, rel = clean_name(name).upper(), clean_name(rel).upper()
+    if not name:
+        warnings.append("Name could not be located reliably. Please check it.")
+
+    # Dates by label
+    dob, _ = find_labeled(lines, _DOB, _is_date)
+    issue, _ = find_labeled(lines, _ISSUE, _is_date)
+    dob, issue = find_date(dob), find_date(issue)
+    valid_nt, valid_tr = _validity(lines)
+    if not dob:
+        warnings.append("Date of birth was not found.")
+
+    # Blood group
+    blood = ""
+    bval, _ = find_labeled(lines, _BLOOD_LABEL, lambda s: bool(_BLOOD.search(s)), lookahead=1)
+    mb = _BLOOD.search(bval)
+    if mb:
+        sign = "+" if mb.group(2)[0] in "+Pp" else "-"
+        blood = mb.group(1).upper() + sign
+
+    # Class of vehicle
+    cov_raw, _ = find_labeled(lines, _COV_LABEL, lambda s: bool(_COV_TOKENS.search(s)), lookahead=2)
+    tokens = _COV_TOKENS.findall(cov_raw or text)
+    cov = ", ".join(dict.fromkeys(t.upper().replace(" ", "") for t in tokens))
+
+    address = _address(lines)
+    pin = _PIN.search(address)
+
+    checks: dict = {
+        "licence_number_format": "valid" if number and state_ok else ("invalid" if number else "not_found"),
+    }
+    if number:
+        year = int(number.split()[1][:4])
+        checks["issue_year_in_number"] = "ok" if 1950 <= year <= date.today().year else "implausible"
+        if checks["issue_year_in_number"] == "implausible":
+            warnings.append("The year inside the licence number looks wrong. A digit may be misread.")
+    expiry = parse_date(valid_nt) or parse_date(valid_tr)
+    if expiry:
+        checks["expired"] = expiry < date.today()
+        if checks["expired"]:
+            warnings.append("The licence validity date has passed.")
+
+    return {
+        "source": "ocr",
+        "fields": {
+            "licence_number": number,
+            "name": name,
+            "relative_name": rel,
+            "dob": dob,
+            "address": address,
+            "pincode": pin.group(0) if pin else "",
+            "blood_group": blood,
+            "issue_date": issue,
+            "valid_till_non_transport": valid_nt,
+            "valid_till_transport": valid_tr,
+            "vehicle_classes": cov,
+        },
+        "checks": checks,
+        "warnings": warnings,
+    }

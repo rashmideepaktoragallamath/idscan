@@ -97,6 +97,7 @@ def test_secure_qr_parse():
         assert f["pincode"] == "562106"
         res = aadhaar.result_from_qr(f)
         assert res["fields"]["aadhaar_number"] == "XXXX XXXX 1234"
+        assert res["fields"]["dob"] == "15/08/1995" and res["fields"]["gender"] == "Male"
         assert "Karnataka" in res["fields"]["address"]
 
 
@@ -165,12 +166,3 @@ def test_unknown_document_message(monkeypatch):
     with TestClient(main.app) as client:
         body = client.post("/api/scan", files={"file": ("b.png", blank, "image/png")}).json()
     assert body["document_type"] == "unknown" and body["supported"] is False
-
-
-def test_pan_is_recognised_but_not_supported_yet(monkeypatch):
-    monkeypatch.setattr(ocr, "warm_up", lambda: None)
-    monkeypatch.setattr(ocr, "read_lines", lambda *_: ["INCOME TAX DEPARTMENT", "ABCDE1234F"])
-    blank = cv2.imencode(".png", np.full((200, 300, 3), 255, np.uint8))[1].tobytes()
-    with TestClient(main.app) as client:
-        body = client.post("/api/scan", files={"file": ("p.png", blank, "image/png")}).json()
-    assert body["document_type"] == "pan" and body["supported"] is False

@@ -1,68 +1,71 @@
 # HANDOFF: ID Scanner project (paste this into a new chat to continue)
 
 ## What we are building
-An internship project at Apsis. A web tool where a user uploads an identity document
-(photo or PDF) and gets the information on it back, shown in a clean UI.
-Start with Aadhaar, then PAN card and driving licence. No fixed order for users: they upload
-any ID and the tool detects the type. We BUILD the readers one at a time.
-The user (intern) will describe the UI they want; we improve step by step.
+An internship project at Apsis. A web tool where a user uploads an identity document (photo or PDF) and gets
+the information on it back in a clean UI. Supported: Aadhaar, PAN card, driving licence. The tool detects the
+document type itself. The user (intern) is new to this and wants step-by-step explanations; plain language.
 
 ## Decisions made
-- Frontend: Next.js (React) + TypeScript + Tailwind, deployed on **Vercel** (Apsis gives no server).
-- Backend: **Python + FastAPI + PaddleOCR + OpenCV**, packaged in Docker. User chose PaddleOCR on purpose.
-- Backend CANNOT run on Vercel (heavy ML libs, 500 MB Python function cap, 4.5 MB request body cap).
-  It needs an always-on host (small VPS with 2-4 GB RAM, or Cloud Run with min 1 instance).
-  Avoid free tiers that sleep (the user disliked Streamlit's slow start). Not decided yet where.
-- Browser uploads image directly to the backend (so Vercel's body limit doesn't matter).
-- Privacy rules: files processed in memory only, never saved; full Aadhaar number never returned
-  (only `XXXX XXXX 1234`); no personal data in logs; test with dummy or own documents only.
-- UIDAI has an OVSE registration route for businesses verifying Aadhaar. Mentor should confirm
-  before any real use: https://uidai.gov.in/en/ovse
-- Hugging Face Spaces was ruled out (creating a Docker Space needs a paid plan).
+- Frontend: Next.js (App Router) + TypeScript, plain CSS with design tokens (`frontend/app/globals.css`),
+  no Tailwind. Deployed on **Vercel** (Apsis gives no server). Needs Node 20+.
+- Backend: Python 3.10-3.12, FastAPI, PaddleOCR, OpenCV, Docker. **PaddlePaddle is pinned to 3.2.2**:
+  version 3.3.1 crashes on CPU (oneDNN bug, "ConvertPirAttribute2RuntimeAttribute"). Fallback if ever needed:
+  `enable_mkldnn=False` in `backend/app/ocr.py` (3 to 6 times slower).
+- The backend cannot run on Vercel (500 MB Python cap, 4.5 MB body cap). Recommended host: a 4 GB always-on
+  VPS (AWS Lightsail Mumbai or DigitalOcean, $24 per month), Docker + Caddy for HTTPS. See `DEPLOY.md`
+  (prices checked 16-17 Dec 2026). Not deployed yet; the user is to confirm credits/host with the mentor.
+- Privacy rules: files processed in memory only, never saved; Aadhaar number returned only as
+  `XXXX XXXX 1234`; no personal data in logs. PAN and licence numbers come back in full from the API, and the
+  UI hides them behind a "Show" button. Use dummy or own documents only.
+- UIDAI requires OVSE registration for businesses verifying Aadhaar: https://uidai.gov.in/en/ovse (mentor to confirm).
+- Hugging Face Spaces ruled out (Docker Spaces need a paid plan).
 
-## Folder layout
-Project folder name: `idscan`
+## Layout
 ```
 idscan/
-  HANDOFF.md
-  README.md                  run instructions
+  HANDOFF.md  README.md  DEPLOY.md
   backend/
-    Dockerfile
-    requirements.txt  requirements-dev.txt
-    app/
-      main.py                FastAPI: GET /health, POST /api/scan (file, optional password)
-      config.py              limits via env vars
-      imaging.py             image/PDF -> arrays (PyMuPDF), resize
-      qr.py                  QR decoding (zxing-cpp)
-      ocr.py                 PaddleOCR wrapper (loaded once, supports v2 and v3 API)
-      scan.py                pipeline: QR first, OCR fallback, document-type detection
-      validators.py          Verhoeff checksum, Aadhaar masking
-      documents/aadhaar.py   secure QR + XML QR parser, OCR text parser
-    tests/test_aadhaar.py    15 tests
+    app/main.py            FastAPI: GET /health, POST /api/scan (file, optional password)
+    app/scan.py            pipeline: Aadhaar QR first, else OCR -> detect type -> that reader
+    app/detect.py          scores clues to decide aadhaar / pan / driving_licence / unknown
+    app/ocr.py  qr.py  imaging.py  validators.py  config.py
+    app/documents/aadhaar.py   secure QR + XML QR parser, OCR text parser, Verhoeff checksum
+    app/documents/pan.py       PAN by labels (fallback by order), OCR-confusion fixing, 5th-letter check
+    app/documents/licence.py   by labels + patterns, state-code check, validity/expiry
+    app/documents/common.py    shared label/date helpers
+    tests/                 28 tests (all pass)
+    Dockerfile  requirements.txt  pytest.ini
+  frontend/
+    app/page.tsx           upload -> reading -> result / error / password states
+    components/            Dropzone, Viewfinder (scan-sweep animation), ResultPanel
+    lib/api.ts             calls POST {NEXT_PUBLIC_API_URL}/api/scan
+    lib/documents.ts       field labels per document, masking, plain-language check messages
+  deploy/                  docker-compose.yml, Caddyfile, .env.example
 ```
 
-## Status: DONE (backend step 1)
-- Aadhaar reader: secure QR (V2 tag handled), old XML QR (parsed with defusedxml), OCR text fallback.
-- Fields: name, dob, gender, masked number, address/pincode (QR only), VID (masked), warnings.
-- API guards: 10 MB cap, 3 PDF pages, 2 concurrent scans, password-protected PDFs supported.
-- PAN and driving licence are only DETECTED, returning "not built yet".
-- 15 tests pass. Tested with synthetic data only.
+## Status
+DONE and verified
+- Aadhaar backend; on the user's laptop a real Aadhaar image was read by OCR (name, DOB, gender, masked number).
+  The checksum warned on that image (sample card or a misread digit; not yet resolved). First scan took ~25 s
+  (unknown whether only the first scan is slow).
+- PAN and licence readers, auto-detection, API routing: unit tested with made-up text lines only.
+- Web UI: built, type-checked, screenshot-checked at desktop, phone and dark mode with mocked API responses
+  generated from the real parsers; also run against the real backend for the QR path (see below).
 
-## NOT verified yet
-- Real PaddleOCR reading on real card photos (sandbox blocked the model download).
-  The OCR parser is tuned to the standard card layout and probably needs tweaks from real results.
-- Secure-QR field order was written from the UIDAI spec and tested only on synthetic payloads.
-- UIDAI digital-signature verification is not implemented (so the tool does not prove a card is genuine).
+NOT verified
+- PaddleOCR on real PAN and licence photos (parsers are label-based, expect tuning from real samples).
+- Secure-QR field order on a real card (tested on synthetic payloads only).
+- The Docker build and the deploy files (no Docker in the build sandbox).
+- UIDAI digital-signature verification is NOT implemented (the tool does not prove a card is genuine).
+- API has no login or rate limiting.
 
-## Next steps (in order)
-1. User runs the backend locally (see README) with a sample Aadhaar and reports the output; fix parser.
-2. Build the Next.js UI (upload, preview, results panel) per the user's UI wishes. Ask them.
-3. Add PAN reader (`app/documents/pan.py`, pattern like ABCDE1234F), then driving licence
-   (layouts vary by state, so match by labels like DOB / DL No, not by position).
-4. Deploy: backend on an always-on host, frontend on Vercel, set `ALLOWED_ORIGINS` to the Vercel URL.
-5. Later: UIDAI signature check, optional high-accuracy mode with a vision model (needs mentor approval
-   because ID images would leave our server).
+## Next steps
+1. User runs backend + `npm run dev` locally, tests real PAN and licence images, and reports output; tune parsers.
+2. Investigate the 25 s first scan (repeat scan timing; shrink image or `OCR_MAX_SIDE` if slow).
+3. Deploy per `DEPLOY.md` once the host is chosen; set `NEXT_PUBLIC_API_URL` and `ALLOWED_ORIGINS`.
+4. Add API protection (shared secret or login, rate limit) before sharing the link.
+5. Later: UIDAI signature check, e-PAN QR, optional high-accuracy mode with a vision model (needs mentor
+   approval because ID images would leave our server).
 
 ## How to continue in a new chat
-Paste this file plus the code (or the repo link) and say:
-"Continue from HANDOFF.md. Next step is <step number>."
+Paste this file plus the code (or the repo link) and say: "Continue from HANDOFF.md. Next step is <number>."

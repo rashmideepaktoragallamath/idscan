@@ -106,8 +106,9 @@ def result_from_qr(fields: dict) -> dict:
         "source": "qr",
         "fields": {
             "name": fields.get("name", ""),
-            "dob": fields.get("dob", ""),
-            "gender": fields.get("gender", ""),
+            "dob": fields.get("dob", "").replace("-", "/"),
+            "gender": {"M": "Male", "F": "Female", "T": "Transgender"}.get(
+                fields.get("gender", "").strip().upper()[:1], fields.get("gender", "")),
             "aadhaar_number": f"XXXX XXXX {fields['last4']}" if fields.get("last4") else "",
             "address": _address(fields),
             "pincode": fields.get("pincode", ""),

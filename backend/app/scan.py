@@ -1,51 +1,65 @@
 """The scan pipeline: image(s) in, structured result out. Nothing is stored."""
+import logging
+
 import numpy as np
 
-from . import imaging, ocr, qr
-from .documents import aadhaar
+from . import detect, imaging, ocr, qr
+from .documents import aadhaar, licence, pan
 
+logger = logging.getLogger("idscan.scan")
 
-def _detect_other(text: str) -> str | None:
-    """Cheap hints for IDs we have not built readers for yet."""
-    t = text.lower()
-    if "income tax department" in t or "permanent account number" in t:
-        return "pan"
-    if "driving licence" in t or "driving license" in t or ("union of india" in t and "dl no" in t):
-        return "driving_licence"
-    return None
+_READERS = {
+    "aadhaar": aadhaar.parse_text,
+    "pan": pan.parse_text,
+    "driving_licence": licence.parse_text,
+}
 
 
 def scan_images(images: list[np.ndarray]) -> dict:
-    # 1) QR first: signed data, no guessing.
+    # 1) Aadhaar QR first. A real card's QR may be unreadable or in a format
+    #    the parser has not seen. That must NOT kill the scan -> fall to OCR.
     for img in images:
-        for text in qr.read_qr_texts(img):
-            fields = aadhaar.parse_qr_text(text)
-            if fields:
-                out = aadhaar.result_from_qr(fields)
-                out.update(document_type="aadhaar", supported=True)
-                return out
+        try:
+            qr_texts = list(qr.read_qr_texts(img))
+        except Exception as e:
+            logger.warning("QR decode failed: %s", type(e).__name__)  # no card text in logs
+            continue
+        for text in qr_texts:
+            try:
+                fields = aadhaar.parse_qr_text(text)
+                if fields:
+                    out = aadhaar.result_from_qr(fields)
+                    out.update(document_type="aadhaar", supported=True)
+                    return out
+            except Exception as e:
+                logger.warning("QR parse failed: %s", type(e).__name__)
 
-    # 2) Fall back to reading the printed text.
+    # 2) Read the printed text, work out which ID it is, and use that ID's reader.
     lines: list[str] = []
     for img in images:
         lines += ocr.read_lines(imaging.for_ocr(img))
     text = "\n".join(lines)
 
-    if aadhaar.looks_like_aadhaar(text):
-        out = aadhaar.parse_text(lines)
-        out.update(document_type="aadhaar", supported=True)
+    doc_type = detect.detect(text, lines)
+    reader = _READERS.get(doc_type)
+    if reader:
+        try:
+            out = reader(lines)
+        except Exception as e:
+            logger.warning("Reader for %s failed: %s", doc_type, type(e).__name__)
+            return {
+                "document_type": doc_type,
+                "supported": False,
+                "source": "ocr",
+                "fields": {},
+                "checks": {},
+                "warnings": [
+                    "I read the text on this document but could not turn it into "
+                    "fields yet. The reader for this card type still needs tuning."
+                ],
+            }
+        out.update(document_type=doc_type, supported=True)
         return out
-
-    other = _detect_other(text)
-    if other:
-        return {
-            "document_type": other,
-            "supported": False,
-            "source": "ocr",
-            "fields": {},
-            "checks": {},
-            "warnings": [f"{other.replace('_', ' ').title()} reading is not built yet."],
-        }
 
     return {
         "document_type": "unknown",

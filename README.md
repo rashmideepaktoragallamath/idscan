@@ -1,6 +1,11 @@
-# ID Scanner (backend, step 1: Aadhaar)
+# IDScan: read Aadhaar, PAN and driving licence
 
-Upload an Aadhaar photo or PDF, get the fields back as JSON. Nothing is saved.
+Upload an Aadhaar, PAN or driving licence (photo or PDF) and get the fields back. Nothing is saved.
+
+- `backend/`  Python API (FastAPI + PaddleOCR)
+- `frontend/` web UI (Next.js)
+- `deploy/`   server setup files, see `DEPLOY.md`
+- `HANDOFF.md` current status, for continuing in a new chat
 
 ## Run on your laptop
 
@@ -18,6 +23,18 @@ uvicorn app.main:app --reload --port 8000
 First start downloads the PaddleOCR models (a few minutes, internet needed). After that they are cached.
 
 Open http://localhost:8000/docs, try `POST /api/scan`, and upload a card image.
+
+## Run the web UI
+
+Needs Node 20 or newer. In a second terminal, with the backend already running:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:3000. The page talks to `http://localhost:8000` (change it in `frontend/.env.local`).
 
 ## Run the tests
 
@@ -59,13 +76,14 @@ docker run -p 8000:8000 -e ALLOWED_ORIGINS=http://localhost:3000 idscan
 
 `MAX_FILE_MB`, `MAX_PDF_PAGES`, `OCR_MAX_SIDE`, `MAX_CONCURRENT_SCANS`, `ALLOWED_ORIGINS` (set this to your Vercel URL when deployed).
 
-## Adding the next ID (PAN, driving licence)
+## Adding another ID type
 
-Create `app/documents/pan.py` with a `parse_text(lines)` function, then hook it into `app/scan.py`
-where `_detect_other` currently only recognises PAN and licence.
+1. Create `backend/app/documents/<name>.py` with a `parse_text(lines)` function (see `pan.py`).
+2. Add clues for it in `backend/app/detect.py` and register it in `_READERS` in `backend/app/scan.py`.
+3. Add its fields in `frontend/lib/documents.ts`.
 
 ## Not done yet
 
-- UIDAI digital-signature check (proves the QR was issued by UIDAI).
-- PAN and driving licence readers.
-- Frontend (Next.js on Vercel).
+- UIDAI digital-signature check (proves the Aadhaar QR was issued by UIDAI).
+- Login and rate limiting on the API (needed before sharing it widely).
+- PAN and licence readers have been tested on made-up text lines only, not on real card photos.

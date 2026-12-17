@@ -10,3 +10,8 @@ node_modules/
 *.png
 *.jpg
 *.jpeg
+*.pdf
+.env.local
+.env*.local
+deploy/.env
+*.tsbuildinfo

@@ -1,0 +1,7 @@
+# Caddy gets and renews the HTTPS certificate for API_DOMAIN by itself.
+{$API_DOMAIN} {
+	request_body {
+		max_size 12MB
+	}
+	reverse_proxy backend:8000
+}
