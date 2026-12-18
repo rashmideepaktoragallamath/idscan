@@ -105,7 +105,11 @@ def _address(f: dict) -> str:
     keys = ["care_of", "house", "street", "landmark", "location", "vtc",
             "post_office", "sub_district", "district", "state"]
     parts = [f.get(k, "").strip() for k in keys]
-    addr = ", ".join(p for p in parts if p)
+    seen: list[str] = []
+    for p in parts:
+        if p and p.lower() not in (x.lower() for x in seen):
+            seen.append(p)
+    addr = ", ".join(seen)
     if f.get("pincode"):
         addr += f" - {f['pincode']}"
     return addr
