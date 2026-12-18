@@ -199,3 +199,44 @@ def test_licence_delhi_layout():
     assert "SAFDARJUNG" in f["address"] and "DELHI" in f["address"] and f["pincode"] == "110029"
     assert f["vehicle_classes"] == "LMV, MCWG"
     assert out["checks"]["licence_number_format"] == "valid"
+
+
+# --------------------------------------------- weak Aadhaar clues must not misdetect others
+def test_weak_aadhaar_clues_when_header_is_missing():
+    lines = ["Rahul Kumar", "DOB: 15/08/1994", "MALE", "2222 3333 4444"]
+    assert _detect(lines) == "aadhaar"
+    assert _detect(["Rahul Kumar", "Year of Birth: 1994", "FEMALE", "2222 3333 4444"]) == "aadhaar"
+
+
+def test_weak_clues_do_not_pull_a_licence_or_pan_to_aadhaar():
+    assert _detect(DL_DELHI) == "driving_licence"       # prints DOB
+    assert _detect(DL_LINES) == "driving_licence"
+    assert _detect(PAN_BILINGUAL) == "pan"
+    # a licence whose header was missed, still prints DL No: strong enough on its own
+    assert _detect(["DL No: DL01 20200876572", "DOB: 24-11-1988", "Name MALHOTRA V", "BG: B+VE"]) == "driving_licence"
+
+
+def test_dob_and_gender_without_a_number_are_not_aadhaar():
+    assert _detect(["Name Someone", "DOB: 01/01/1990", "Male"]) == "unknown"
+
+
+def test_pan_warning_names_the_character_and_valid_types():
+    out = pan.parse_text(PAN_BILINGUAL)             # the well-known sample number ABCDE1234F has D as 4th letter
+    text = " ".join(out["warnings"])
+    assert "'D'" in text and "P, C, H, F, A, T, B, L, J or G" in text
+    assert out["fields"]["holder_type"] == ""
+
+
+# ---------------------------------------------------------------- fallbacks never give a 500
+def test_broken_qr_step_falls_back_to_ocr(monkeypatch):
+    from app import qr
+    monkeypatch.setattr(qr, "read_qr_texts", lambda *_: (_ for _ in ()).throw(RuntimeError("boom")))
+    body = _post(monkeypatch, PAN_LINES)
+    assert body["document_type"] == "pan" and body["fields"]["pan_number"] == "ABCPK1234F"
+
+
+def test_reader_crash_gives_a_message_not_a_500(monkeypatch):
+    monkeypatch.setitem(__import__("app.scan", fromlist=["_READERS"])._READERS, "pan",
+                        lambda lines: (_ for _ in ()).throw(KeyError("x")))
+    body = _post(monkeypatch, PAN_LINES)
+    assert body["document_type"] == "pan" and body["fields"] == {} and body["warnings"]
