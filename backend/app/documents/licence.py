@@ -38,6 +38,19 @@ _ANY_LABEL = re.compile(
     re.I)
 
 
+_JUNK = re.compile(r"signat|authori|issuing|holder|\bdemo\b|specimen|\bsample\b", re.I)
+_SPLIT_BEFORE = re.compile(
+    r"(?<=\S)\s+(?=(?:s\s*/\s*d\s*/?\s*w|address\b|add\s*:|valid\s*til|dob\s*:|doi\s*:|blood\s*group|name\s*:))", re.I)
+
+
+def split_joined(lines: list[str]) -> list[str]:
+    """Small print can come back as one long row ('Name: A S/DW of: B Address: ...'). Cut it at each label."""
+    out: list[str] = []
+    for line in lines:
+        out.extend(p.strip() for p in _SPLIT_BEFORE.split(line) if p.strip())
+    return out
+
+
 def normalise_number(m: re.Match) -> str:
     return f"{m.group(1)}{m.group(2)} {m.group(3)}{m.group(4)}"
 
@@ -74,11 +87,20 @@ def _validity(lines: list[str]) -> tuple[str, str]:
             tr = tr or d
         else:
             nt = nt or d
+    if not nt and not tr:  # e.g. '14-08-2044 (NT)' with the label lost
+        for line in lines:
+            m = re.search(r"(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})\s*\(\s*(nt|tr)\b", line, re.I)
+            if m:
+                d = find_date(m.group(1))
+                if m.group(2).lower() == "tr":
+                    tr = tr or d
+                else:
+                    nt = nt or d
     return nt, tr
 
 
 def _ok(s: str) -> bool:
-    return bool(name_from(s))
+    return bool(name_from(s)) and not _JUNK.search(s)
 
 
 def _is_date(s: str) -> bool:
@@ -92,12 +114,13 @@ def _address(lines: list[str]) -> str:
             continue
         parts = []
         first = line[m.end():].strip()
+        first = _JUNK.split(first)[0].strip() if _JUNK.search(first) else first
         if first:
-            parts.append(first)
+            parts.append(first.strip(" ,"))
         for nxt in lines[i + 1: i + 5]:
-            if parts and _ANY_LABEL.search(nxt):
+            if _JUNK.search(nxt) or (parts and _ANY_LABEL.search(nxt)):
                 break
-            parts.append(nxt.strip())
+            parts.append(nxt.strip(" ,"))
             if _PIN.search(nxt):
                 break
         addr = re.sub(r"\s+", " ", ", ".join(p for p in parts if p)).strip(" ,")
@@ -107,6 +130,7 @@ def _address(lines: list[str]) -> str:
 
 def parse_text(lines: list[str]) -> dict:
     warnings: list[str] = []
+    lines = split_joined(lines)
     text = "\n".join(lines)
 
     number, state_ok = find_dl_number(text)
