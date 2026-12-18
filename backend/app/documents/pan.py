@@ -113,7 +113,10 @@ def parse_text(lines: list[str]) -> dict:
     entity = ENTITY.get(pan[3], "") if pan else ""
     if pan and not entity:
         checks["pan_format"] = "invalid"
-        warnings.append("The 4th character of the PAN is not a valid holder type. A character may be misread.")
+        warnings.append(
+            f"The 4th PAN character '{pan[3]}' is not a valid holder type (P, C, H, F, A, T, B, L, J or G). "
+            "A character may be misread, or the number is not real."
+        )
     if pan and pan[3] == "P" and name:
         initials = {w[0] for w in name.split() if w}
         checks["surname_initial"] = "match" if pan[4] in initials else "mismatch"
