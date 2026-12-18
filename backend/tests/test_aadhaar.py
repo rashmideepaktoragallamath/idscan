@@ -184,3 +184,9 @@ def test_secure_qr_of_realistic_size_is_read():
 
 def test_absurdly_long_qr_text_is_refused():
     assert aadhaar.parse_qr_text("1" * (aadhaar.MAX_QR_DIGITS + 1)) is None
+
+
+def test_address_drops_repeated_parts():
+    from app.documents.aadhaar import _address
+    out = _address({"care_of": "S/O: Raj", "vtc": "Vaishali", "district": "Vaishali", "state": "Bihar", "pincode": "844113"})
+    assert out == "S/O: Raj, Vaishali, Bihar - 844113"

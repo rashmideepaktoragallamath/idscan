@@ -240,3 +240,46 @@ def test_reader_crash_gives_a_message_not_a_500(monkeypatch):
                         lambda lines: (_ for _ in ()).throw(KeyError("x")))
     body = _post(monkeypatch, PAN_LINES)
     assert body["document_type"] == "pan" and body["fields"] == {} and body["warnings"]
+
+
+# ---- fixes from the 18 Dec screenshots ----
+def test_pan_name_is_line_nearest_father_label_when_hindi_line_is_garbled():
+    lines = [
+        "आयकर विभाग INCOME TAX DEPARTMENT", "GOVT. OF INDIA", "Permanent Account Number Card",
+        "ABCDE1234F", "नाम / Name", "TRIAR PARHTST RA ROR", "RAHUL KUMAR",
+        "पिता का नाम / Father's Name", "SURESH KUMAR", "जन्म की तारीख / Date of Birth", "15/08/1994",
+    ]
+    from app.documents import pan
+    r = pan.parse_text(lines)
+    assert r["fields"]["name"] == "RAHUL KUMAR"
+    assert r["fields"]["father_name"] == "SURESH KUMAR"
+
+
+def test_licence_row_glued_by_ocr_is_split_and_junk_ignored():
+    from app.documents import licence
+    lines = [
+        "DL No: MH12 20260012345 DOI: 15-08-2024", "Valid Till: 14-08-2044 (NT)",
+        "COV", "MCWG", "LMV",
+        "DOB: 15-08-1994 Blood Group: B+",
+        "Name : RAHUL KUMAR S/DW of: SURESH KUMAR Address: 42 MODEL COLONY, PUNE,",
+        "MAHARASHTRA 411016", "DEMO Rahul Kumar Issuing Authory Signatun",
+    ]
+    f = licence.parse_text(lines)["fields"]
+    assert f["name"] == "RAHUL KUMAR"
+    assert f["relative_name"] == "SURESH KUMAR"
+    assert f["valid_till_non_transport"] == "14/08/2044"
+    assert f["address"] == "42 MODEL COLONY, PUNE, MAHARASHTRA 411016"
+    assert f["pincode"] == "411016"
+
+
+def test_licence_junk_line_never_becomes_the_name():
+    from app.documents import licence
+    lines = ["DL No: MH12 20260012345", "DEMO Rahul Kumar Issuing Authory Signatun"]
+    assert licence.parse_text(lines)["fields"]["name"] == ""
+
+
+def test_small_text_rows_stay_separate():
+    from app.ocr import _group_into_lines
+    items = [(100.0, 10.0, "Name : A"), (108.0, 10.0, "S/DW of: B")]
+    assert len(_group_into_lines(items, tol=12.0)) == 1
+    assert _group_into_lines(items, tol=5.0) == ["Name : A", "S/DW of: B"]
