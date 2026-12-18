@@ -62,6 +62,7 @@ def read_lines(img_bgr: np.ndarray) -> list[str]:
     if hasattr(engine, "predict"):  # 3.x
         results = engine.predict(img_bgr)
         items: list[tuple[float, float, str]] = []
+        heights: list[float] = []
         for res in results:
             data = res.json["res"] if hasattr(res, "json") else res
             texts = data.get("rec_texts", [])
@@ -73,27 +74,37 @@ def read_lines(img_bgr: np.ndarray) -> list[str]:
                 box = np.array(boxes[i]) if i < len(boxes) else np.zeros((1, 2))
                 y = float(box.reshape(-1, 2)[:, 1].mean()) if box.size else 0.0
                 x = float(box.reshape(-1, 2)[:, 0].min()) if box.size else 0.0
+                if box.size:
+                    pts = box.reshape(-1, 2)
+                    heights.append(float(pts[:, 1].max() - pts[:, 1].min()))
                 items.append((y, x, text))
     else:  # 2.x
         raw = engine.ocr(img_bgr, cls=True) or [[]]
         items = []
+        heights = []
         for box, (text, score) in raw[0] or []:
             if score < 0.4:
                 continue
             pts = np.array(box)
+            heights.append(float(pts[:, 1].max() - pts[:, 1].min()))
             items.append((float(pts[:, 1].mean()), float(pts[:, 0].min()), text))
 
-    return _group_into_lines(items)
+    # Rows are told apart by text height: small print on a card needs a tighter limit than 12 px,
+    # otherwise two neighbouring lines (Name / S/DW of) are glued into one.
+    tol = 12.0
+    if heights:
+        tol = min(12.0, max(4.0, 0.6 * float(np.median(heights))))
+    return _group_into_lines(items, tol)
 
 
-def _group_into_lines(items: list[tuple[float, float, str]]) -> list[str]:
+def _group_into_lines(items: list[tuple[float, float, str]], tol: float = 12.0) -> list[str]:
     """Join text pieces that sit on the same row, so 'DOB:' and '01/01/1990' stay together."""
     if not items:
         return []
     items.sort()
     rows: list[list[tuple[float, float, str]]] = [[items[0]]]
     for it in items[1:]:
-        if abs(it[0] - rows[-1][-1][0]) <= 12:
+        if abs(it[0] - rows[-1][-1][0]) <= tol:
             rows[-1].append(it)
         else:
             rows.append([it])
