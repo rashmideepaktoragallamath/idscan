@@ -10,11 +10,21 @@ Note: this reads and sanity-checks the data. It does NOT prove the card is genui
 """
 import gzip
 import re
+import sys
 import zlib
 
 import defusedxml.ElementTree as ET
 
 from ..validators import is_valid_aadhaar, mask_aadhaar
+
+# The secure QR text is one very long decimal number (about 5,000 to 7,000 digits). Python 3.10.7+ and
+# 3.11+ refuse to turn a string of more than 4,300 digits into an int, which made every real secure QR
+# fail and fall back to OCR. Raise the limit a little, and refuse anything longer than we expect.
+MAX_QR_DIGITS = 12000
+if hasattr(sys, "set_int_max_str_digits"):
+    _cur = sys.get_int_max_str_digits()
+    if _cur != 0 and _cur < MAX_QR_DIGITS + 1000:
+        sys.set_int_max_str_digits(MAX_QR_DIGITS + 1000)
 
 # Order of the text fields inside the secure QR, after the indicator byte.
 _SECURE_FIELDS = [
@@ -30,7 +40,7 @@ def parse_qr_text(text: str) -> dict | None:
     text = text.strip()
     if text.startswith("<") and "uid" in text.lower():
         return _parse_xml_qr(text)
-    if text.isdigit() and len(text) > 200:
+    if text.isdigit() and 200 < len(text) <= MAX_QR_DIGITS:
         return _parse_secure_qr(text)
     return None
 
@@ -229,14 +239,3 @@ def looks_like_aadhaar(text: str) -> bool:
     return any(k in t for k in ("aadhaar", "aadhar", "uidai", "आधार", "unique identification")) or bool(
         _NUMBER.search(text) and ("government of india" in t or "भारत सरकार" in t)
     )
-def parse_secure_qr(raw_bytes: bytes) -> dict | None:
-    """Parse UIDAI Secure QR v2/v3 binary format. Returns field dict or None."""
-    import logging
-    logger = logging.getLogger("idscan.secure_qr")
-    
-    # Log first 50 bytes as hex for debugging (safe - no PII)
-    logger.info(f"Secure QR raw bytes (first 50): {raw_bytes[:50].hex()}")
-    
-    # TODO: Implement actual decryption once we have sample bytes
-    # For now, return None to fall back to OCR
-    return None

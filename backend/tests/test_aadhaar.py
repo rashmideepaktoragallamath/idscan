@@ -166,3 +166,21 @@ def test_unknown_document_message(monkeypatch):
     with TestClient(main.app) as client:
         body = client.post("/api/scan", files={"file": ("b.png", blank, "image/png")}).json()
     assert body["document_type"] == "unknown" and body["supported"] is False
+
+
+def test_secure_qr_of_realistic_size_is_read():
+    """A real secure QR holds a photo and a 256-byte signature, so its text is over 4,300 digits."""
+    import random
+    random.seed(1)
+    fields = ["V2", "3", "1234" + "20240101120000000", "Rahul Sharma", "15-08-1995", "M", "S/O Mohan Sharma",
+              "Bengaluru", "Near Park", "12", "Anekal", "562106", "Anekal PO", "Karnataka", "Main Road", "Anekal", "Anekal"]
+    photo_and_signature = bytes(random.getrandbits(8) for _ in range(2600))
+    payload = b"\xff".join(f.encode() for f in fields) + b"\xff" + photo_and_signature
+    text = str(int.from_bytes(gzip.compress(payload), "big"))
+    assert len(text) > 4300
+    f = aadhaar.parse_qr_text(text)
+    assert f is not None and f["name"] == "Rahul Sharma" and f["last4"] == "1234"
+
+
+def test_absurdly_long_qr_text_is_refused():
+    assert aadhaar.parse_qr_text("1" * (aadhaar.MAX_QR_DIGITS + 1)) is None
