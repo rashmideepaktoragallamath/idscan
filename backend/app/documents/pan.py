@@ -97,6 +97,14 @@ def parse_text(lines: list[str]) -> dict:
     father, father_i = _find(lines, ("fathersname", "fathername"), _FATHER_VAL)
     before_father = father_i if father_i >= 0 else len(lines)
     name, name_i = _find(lines, ("name",), _NAME_VAL, stop=before_father, exclude=_is_father)
+    if name_i >= 0 and 0 <= father_i and name_i < father_i:
+        inline = _NAME_VAL.search(lines[name_i])
+        if not (inline and name_from(inline.group(1))):
+            # Cards print the Hindi name first and the English name last, right above the father's label.
+            # OCR can turn the Hindi line into Latin-looking junk, so take the line nearest the label.
+            near = [n for n in (name_from(l) for l in lines[name_i + 1: father_i]) if n]
+            if near:
+                name = near[-1]
     if not name and name_i < 0:
         # No 'Name' label found: take the first name-like line above the father's name.
         name = next((n for n in (name_from(l) for l in lines[:before_father]) if n), "")
@@ -113,7 +121,10 @@ def parse_text(lines: list[str]) -> dict:
     entity = ENTITY.get(pan[3], "") if pan else ""
     if pan and not entity:
         checks["pan_format"] = "invalid"
-        warnings.append("The 4th character of the PAN is not a valid holder type. A character may be misread.")
+        warnings.append(
+            f"The 4th PAN character '{pan[3]}' is not a valid holder type (P, C, H, F, A, T, B, L, J or G). "
+            "A character may be misread, or the number is not real."
+        )
     if pan and pan[3] == "P" and name:
         initials = {w[0] for w in name.split() if w}
         checks["surname_initial"] = "match" if pan[4] in initials else "mismatch"
