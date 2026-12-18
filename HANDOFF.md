@@ -33,7 +33,8 @@ idscan/
     app/documents/pan.py       PAN by labels (fallback by order), OCR-confusion fixing, 5th-letter check
     app/documents/licence.py   by labels + patterns, state-code check, validity/expiry
     app/documents/common.py    shared label/date helpers
-    tests/                 28 tests (all pass)
+    tests/                 35 tests (all pass)
+    scripts/time_ocr.py    compares OCR speed settings on a card image (run locally)
     Dockerfile  requirements.txt  pytest.ini
   frontend/
     app/page.tsx           upload -> reading -> result / error / password states
@@ -58,6 +59,17 @@ NOT verified
 - The Docker build and the deploy files (no Docker in the build sandbox).
 - UIDAI digital-signature verification is NOT implemented (the tool does not prove a card is genuine).
 - API has no login or rate limiting.
+
+## Update 18 Dec
+- PAN: Hindi + English lines handled (labels like 'नाम / Name' found by their Latin letters; name no longer
+  replaced by the father's name). Licence: 'S/DW of', 'Add:' and several vehicle classes under COV are read.
+  Tests use the layouts of the real sample images the user tried. The user also fixed an Aadhaar
+  'not recognised' case on their side (details not shared with this chat).
+- Speed: real scans took 25 to 77 s on the user's laptop. Added env settings OCR_DET_MAX_SIDE, OCR_DET_MODEL,
+  OCR_REC_MODEL, OCR_CPU_THREADS and scripts/time_ocr.py. NOT measured (no OCR models in the build sandbox):
+  the user must run the script and report the timings. PaddleOCR in use shows PP-OCRv6 medium models; the
+  mobile model names in the script are the PP-OCRv5 ones from the docs and may need adjusting.
+- No database by design. Models are pretrained PaddleOCR models, nothing trained by us; field extraction is rules.
 
 ## Next steps
 1. User runs backend + `npm run dev` locally, tests real PAN and licence images, and reports output; tune parsers.

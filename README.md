@@ -76,6 +76,26 @@ docker run -p 8000:8000 -e ALLOWED_ORIGINS=http://localhost:3000 idscan
 
 `MAX_FILE_MB`, `MAX_PDF_PAGES`, `OCR_MAX_SIDE`, `MAX_CONCURRENT_SCANS`, `ALLOWED_ORIGINS` (set this to your Vercel URL when deployed).
 
+## Speed (scans take too long on a CPU)
+
+1. Time the settings on your own card image (nothing from the card is printed):
+   ```bash
+   cd backend
+   python scripts/time_ocr.py path\to\card.png
+   ```
+   Look at the "second run" column and the "lines" column. Pick the fastest setting whose line count
+   stays close to the default.
+2. Apply the winner with environment variables before starting the server (Windows PowerShell):
+   ```
+   $env:OCR_DET_MAX_SIDE="960"
+   $env:OCR_DET_MODEL="PP-OCRv5_mobile_det"     # only if the mobile models won
+   $env:OCR_REC_MODEL="PP-OCRv5_mobile_rec"
+   uvicorn app.main:app --port 8000
+   ```
+   If PaddleOCR rejects an option, the server logs a warning and starts with the simpler setup.
+3. `DEBUG_TEXT=1` adds the text the OCR read to each result (`debug_text`). Local troubleshooting only,
+   because it contains the document's personal details.
+
 ## Adding another ID type
 
 1. Create `backend/app/documents/<name>.py` with a `parse_text(lines)` function (see `pan.py`).

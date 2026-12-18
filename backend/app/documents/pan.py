@@ -6,7 +6,7 @@ PAN format: 5 letters + 4 digits + 1 letter, e.g. ABCDE1234F.
 """
 import re
 
-from .common import DATE_RE, clean_name, find_date, find_labeled, looks_like_name
+from .common import DATE_RE, clean_name, find_date, find_labeled, name_from
 
 PAN_RE = re.compile(r"[A-Z]{5}\d{4}[A-Z]")
 
@@ -20,8 +20,8 @@ ENTITY = {
 _TO_LETTER = {"0": "O", "1": "I", "5": "S", "8": "B", "2": "Z", "6": "G"}
 _TO_DIGIT = {"O": "0", "I": "1", "L": "1", "S": "5", "B": "8", "Z": "2", "G": "6", "D": "0", "Q": "0"}
 
-_NAME = re.compile(r"^\W*(?:\S*/\s*)?name\s*$|^\W*(?:\S*/\s*)?name\s*[:\-]\s*", re.I)
-_FATHER = re.compile(r"father'?s?\s*name\s*[:\-]?", re.I)
+_NAME_VAL = re.compile(r"(?:^|[/\s])name\s*[:\-]\s*(\S.*)$", re.I)
+_FATHER_VAL = re.compile(r"father'?s?\s*name\s*[:\-]?\s*(\S.*)$", re.I)
 _DOB = re.compile(r"date\s*of\s*birth|d\.?o\.?b\.?|जन्म", re.I)
 
 
@@ -54,6 +54,36 @@ def find_pan(lines: list[str]) -> str:
     return found[0] if found else ""
 
 
+def _is_label(line: str, *forms: str) -> bool:
+    """True if the line is only a label, ignoring Hindi text next to it."""
+    return re.sub(r"[^a-z]", "", line.lower()) in forms
+
+
+def _is_father(line: str) -> bool:
+    return _is_label(line, "fathersname", "fathername") or bool(_FATHER_VAL.search(line))
+
+
+def _find(lines, forms, val_re, stop=None, exclude=None):
+    """Find a labelled name. Returns (value, label line index); index is -1 if no label was found."""
+    stop = len(lines) if stop is None else stop
+    for i in range(stop):
+        line = lines[i]
+        if exclude and exclude(line):
+            continue
+        m = val_re.search(line)
+        if m and name_from(m.group(1)):
+            return name_from(m.group(1)), i
+        if _is_label(line, *forms):
+            for j in range(i + 1, min(i + 4, stop)):
+                if _is_father(lines[j]):
+                    break
+                n = name_from(lines[j])
+                if n:
+                    return n, i
+            return "", i
+    return "", -1
+
+
 def parse_text(lines: list[str]) -> dict:
     warnings: list[str] = []
     text = "\n".join(lines)
@@ -62,30 +92,16 @@ def parse_text(lines: list[str]) -> dict:
     if not pan:
         warnings.append("No PAN number (format ABCDE1234F) was found.")
 
-    # Name / father's name: by label first, then by order of name-like lines.
-    father, father_i = find_labeled(lines, _FATHER, looks_like_name)
-    name = ""
-    for i, line in enumerate(lines):
-        if _FATHER.search(line):
-            continue
-        if _NAME.search(line):
-            rest = _NAME.sub("", line).strip()
-            cand = rest if rest and looks_like_name(rest) else ""
-            if not cand:
-                for j in range(i + 1, min(i + 3, len(lines))):
-                    if looks_like_name(lines[j]) and not _FATHER.search(lines[j]):
-                        cand = lines[j]
-                        break
-            if cand:
-                name = cand
-                break
-    if not name or not father:
-        # Fallback: the name-like lines, in order of appearance.
-        pool = [l for l in lines if looks_like_name(l)]
-        if not name and pool:
-            name = pool[0]
-        if not father and len(pool) > 1:
-            father = next((l for l in pool if l != name), "")
+    # Name / father's name. The card prints Hindi and English together ('नाम / Name'), so labels are
+    # recognised by their Latin letters only, and names are read from the Latin part of a line.
+    father, father_i = _find(lines, ("fathersname", "fathername"), _FATHER_VAL)
+    before_father = father_i if father_i >= 0 else len(lines)
+    name, name_i = _find(lines, ("name",), _NAME_VAL, stop=before_father, exclude=_is_father)
+    if not name and name_i < 0:
+        # No 'Name' label found: take the first name-like line above the father's name.
+        name = next((n for n in (name_from(l) for l in lines[:before_father]) if n), "")
+    if not father and father_i < 0:
+        father = next((n for n in (name_from(l) for l in lines) if n and n != name), "")
     name, father = clean_name(name).upper(), clean_name(father).upper()
 
     # Date of birth

@@ -145,3 +145,57 @@ def test_api_routes_licence(monkeypatch):
     body = _post(monkeypatch, DL_LINES)
     assert body["document_type"] == "driving_licence" and body["supported"] is True
     assert body["fields"]["licence_number"] == "KA01 20110012345"
+
+
+# ------------------------------------------- layouts seen on real sample cards
+PAN_BILINGUAL = [
+    "आयकर विभाग", "भारत सरकार", "INCOME TAX DEPARTMENT", "GOVT. OF INDIA", "स्थायी लेखा संख्या कार्ड",
+    "Permanent Account Number Card", "ABCDE1234F", "नाम / Name", "राहुल कुमार", "RAHUL KUMAR",
+    "पिता का नाम / Father's Name", "सुरेश कुमार", "SURESH KUMAR", "जन्म की तारीख / Date of Birth", "15/08/1994",
+]
+
+
+def test_pan_hindi_and_english_lines():
+    f = pan.parse_text(PAN_BILINGUAL)["fields"]
+    assert f["name"] == "RAHUL KUMAR"          # not the father's name
+    assert f["father_name"] == "SURESH KUMAR"
+    assert f["dob"] == "15/08/1994"
+    assert f["pan_number"] == "ABCDE1234F"
+
+
+def test_pan_hindi_and_english_on_one_line():
+    lines = ["INCOME TAX DEPARTMENT", "ABCPK1234F", "नाम / Name", "राहुल कुमार RAHUL KUMAR",
+             "पिता का नाम / Father's Name", "सुरेश कुमार SURESH KUMAR", "15/08/1994"]
+    f = pan.parse_text(lines)["fields"]
+    assert (f["name"], f["father_name"]) == ("RAHUL KUMAR", "SURESH KUMAR")
+
+
+def test_pan_missing_english_name_is_not_replaced_by_fathers_name():
+    lines = ["INCOME TAX DEPARTMENT", "ABCPK1234F", "नाम / Name", "राहुल कुमार",
+             "पिता का नाम / Father's Name", "सुरेश कुमार", "SURESH KUMAR", "15/08/1994"]
+    out = pan.parse_text(lines)
+    assert out["fields"]["name"] == ""
+    assert out["fields"]["father_name"] == "SURESH KUMAR"
+    assert any("Name" in w for w in out["warnings"])
+
+
+DL_DELHI = [
+    "THE UNION OF INDIA", "GOVT. OF NCT OF DELHI MOTOR DRIVING LICENCE", "DL No: DL01 20200876572",
+    "DOI: 14-07-2020", "Valid Till: 13-07-2040 (NT)", "DLR 14-07-2020", "FORM 7 RULE 16 (2)",
+    "AUTHORISATION TO DRIVE FOLLOWING CLASS", "OF VEHICLES THROUGHOUT INDIA", "COV", "DOI",
+    "LMV 14-07-2020", "MCWG 14-07-2020", "DOB: 24-11-1988 BG: B+VE", "Name MALHOTRA VIKRAMADITYA",
+    "S/DW of: KRISHAN GOPAL MALHOTRA", "Add: B-4/112, SAFDARJUNG ENCLAVE,", "NEW DELHI, DELHI", "PIN: 110029",
+]
+
+
+def test_licence_delhi_layout():
+    out = licence.parse_text(DL_DELHI)
+    f = out["fields"]
+    assert f["licence_number"] == "DL01 20200876572"
+    assert f["name"] == "MALHOTRA VIKRAMADITYA"
+    assert f["relative_name"] == "KRISHAN GOPAL MALHOTRA"
+    assert f["dob"] == "24/11/1988" and f["blood_group"] == "B+"
+    assert f["issue_date"] == "14/07/2020" and f["valid_till_non_transport"] == "13/07/2040"
+    assert "SAFDARJUNG" in f["address"] and "DELHI" in f["address"] and f["pincode"] == "110029"
+    assert f["vehicle_classes"] == "LMV, MCWG"
+    assert out["checks"]["licence_number_format"] == "valid"

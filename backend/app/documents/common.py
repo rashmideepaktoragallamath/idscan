@@ -42,6 +42,18 @@ def looks_like_name(line: str) -> bool:
     return len(letters) >= 0.8 * len(s)
 
 
+def name_from(line: str) -> str:
+    """The Latin-letter name in a line that may also hold Hindi text ('' if it is not a name).
+
+    'राहुल कुमार RAHUL KUMAR' -> 'RAHUL KUMAR';  'नाम / Name' -> ''  (a label, not a name).
+    """
+    if len(re.findall(r"\d", line)) >= 3:  # numbers, dates and ID codes are not names
+        return ""
+    latin = re.sub(r"[^A-Za-z .'\-]", " ", line)
+    latin = re.sub(r"\s+", " ", latin).strip(" .-'")
+    return latin if looks_like_name(latin) else ""
+
+
 def clean_name(s: str) -> str:
     s = re.sub(r"[^A-Za-z .'\-]", " ", s)
     return re.sub(r"\s+", " ", s).strip(" .-'")

@@ -6,7 +6,7 @@ and by patterns (licence number, dates, blood group), never by position.
 import re
 from datetime import date
 
-from .common import DATE_RE, clean_name, find_date, find_labeled, looks_like_name, parse_date
+from .common import DATE_RE, clean_name, find_date, find_labeled, name_from, parse_date
 
 STATE_CODES = {
     "AN", "AP", "AR", "AS", "BR", "CG", "CH", "DD", "DL", "DN", "GA", "GJ", "HP", "HR", "JH", "JK",
@@ -20,12 +20,12 @@ DL_LABEL = re.compile(r"(?:d\.?\s?l\.?\s*(?:no|number)|licen[cs]e\s*(?:no|number
 
 _NAME = re.compile(r"^\W*name\b\s*[:\-]?\s*", re.I)
 _REL = re.compile(
-    r"(?:s\s*/\s*d\s*/\s*w|son\s*/\s*daughter\s*/\s*wife|father\s*/\s*husband|s/o|d/o|w/o|son\s+of|daughter\s+of|wife\s+of)"
+    r"(?:s\s*/\s*d\s*/?\s*w|son\s*/\s*daughter\s*/\s*wife|father\s*/\s*husband|s/o|d/o|w/o|son\s+of|daughter\s+of|wife\s+of)"
     r"(?:\s*of|\s*name)?\s*[:\-]?", re.I)
 _DOB = re.compile(r"date\s*of\s*birth|\bd\.?o\.?b\.?\b", re.I)
 _ISSUE = re.compile(r"date\s*of\s*(?:first\s*)?issue|\bd\.?o\.?i\.?\b|issue\s*date|issued\s*on", re.I)
 _VALID_TR = re.compile(r"valid\w*\s*(?:till|upto|up\s*to)?\s*\(\s*(?:t\.?r\.?|transport)\s*\)", re.I)
-_ADDRESS = re.compile(r"^\W*address\b\s*[:\-]?\s*", re.I)
+_ADDRESS = re.compile(r"^\W*add(?:ress)?\b\s*[:\-.]?\s*", re.I)
 _BLOOD_LABEL = re.compile(r"blood\s*group|\bb\.?g\.?\b", re.I)
 _BLOOD = re.compile(r"(?<![A-Za-z])(AB|A|B|O)\s*(\+|-|POS(?:ITIVE)?|NEG(?:ATIVE)?)(?:\s*VE)?(?![A-Za-z])", re.I)
 _COV_LABEL = re.compile(r"class\s*of\s*vehicles?|\bc\.?o\.?v\.?\b", re.I)
@@ -77,6 +77,10 @@ def _validity(lines: list[str]) -> tuple[str, str]:
     return nt, tr
 
 
+def _ok(s: str) -> bool:
+    return bool(name_from(s))
+
+
 def _is_date(s: str) -> bool:
     return bool(DATE_RE.search(s))
 
@@ -112,7 +116,7 @@ def parse_text(lines: list[str]) -> dict:
         warnings.append("The state code in the licence number is not recognised. A character may be misread.")
 
     # Name and relative's name (labels first)
-    rel, rel_i = find_labeled(lines, _REL, looks_like_name)
+    rel, rel_i = find_labeled(lines, _REL, _ok)
     name = ""
     for i, line in enumerate(lines):
         if _REL.search(line):
@@ -121,11 +125,11 @@ def parse_text(lines: list[str]) -> dict:
         if not m:
             continue
         rest = line[m.end():].strip()
-        if rest and looks_like_name(rest):
+        if rest and _ok(rest):
             name = rest
             break
         for j in range(i + 1, min(i + 3, len(lines))):
-            if looks_like_name(lines[j]) and not _REL.search(lines[j]):
+            if _ok(lines[j]) and not _REL.search(lines[j]):
                 name = lines[j]
                 break
         if name:
@@ -151,7 +155,12 @@ def parse_text(lines: list[str]) -> dict:
         blood = mb.group(1).upper() + sign
 
     # Class of vehicle
-    cov_raw, _ = find_labeled(lines, _COV_LABEL, lambda s: bool(_COV_TOKENS.search(s)), lookahead=2)
+    # The classes are listed on the lines after the 'COV' label, one per line on many cards.
+    cov_raw = ""
+    for i, line in enumerate(lines):
+        if _COV_LABEL.search(line):
+            cov_raw = " ".join(lines[i: i + 6])
+            break
     tokens = _COV_TOKENS.findall(cov_raw or text)
     cov = ", ".join(dict.fromkeys(t.upper().replace(" ", "") for t in tokens))
 

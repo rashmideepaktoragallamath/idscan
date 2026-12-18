@@ -1,7 +1,12 @@
 """PaddleOCR wrapper. The model is loaded ONCE and reused for every scan."""
+import logging
 import threading
 
 import numpy as np
+
+from . import config
+
+log = logging.getLogger("idscan")
 
 _engine = None
 _lock = threading.Lock()
@@ -10,18 +15,31 @@ _lock = threading.Lock()
 def _build_engine():
     from paddleocr import PaddleOCR  # imported lazily so tests run without Paddle
 
-    try:
-        # PaddleOCR 3.x
-        return PaddleOCR(
-            lang="en",
-            use_doc_orientation_classify=False,
-            use_doc_unwarping=False,
-                   use_textline_orientation=False,
-            enable_mkldnn=False,
-        )
-    except (TypeError, ValueError):
-        # PaddleOCR 2.x
-        return PaddleOCR(lang="en", use_angle_cls=True, show_log=False)
+    base = dict(
+        use_doc_orientation_classify=False,
+        use_doc_unwarping=False,
+        use_textline_orientation=False,
+    )
+    speed: dict = dict(text_det_limit_type="max", text_det_limit_side_len=config.OCR_DET_MAX_SIDE)
+    custom_models = bool(config.OCR_DET_MODEL or config.OCR_REC_MODEL)
+    if config.OCR_DET_MODEL:
+        speed["text_detection_model_name"] = config.OCR_DET_MODEL
+    if config.OCR_REC_MODEL:
+        speed["text_recognition_model_name"] = config.OCR_REC_MODEL
+    if config.OCR_CPU_THREADS:
+        speed["cpu_threads"] = config.OCR_CPU_THREADS
+
+    # PaddleOCR 3.x with the speed settings; then 3.x without them; then the old 2.x style.
+    attempts = [
+        {**base, **speed} if custom_models else {"lang": "en", **base, **speed},
+        {"lang": "en", **base},
+    ]
+    for kwargs in attempts:
+        try:
+            return PaddleOCR(**kwargs)
+        except Exception as e:  # unknown option or model name: try the next, simpler setup
+            log.warning("PaddleOCR setup %s failed (%s: %s)", sorted(kwargs), type(e).__name__, e)
+    return PaddleOCR(lang="en", use_angle_cls=True, show_log=False)
 
 
 def get_engine():
