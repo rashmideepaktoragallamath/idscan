@@ -9,6 +9,8 @@ OCR_MAX_SIDE = int(os.getenv("OCR_MAX_SIDE", "1200"))
 QR_MAX_SIDE = int(os.getenv("QR_MAX_SIDE", "3000"))
 # How many scans may run at the same moment; the rest wait in a short queue.
 MAX_CONCURRENT_SCANS = int(os.getenv("MAX_CONCURRENT_SCANS", "2"))
+# Scans one visitor may start per minute (0 = no limit). Keeps a public demo from being flooded.
+RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "10"))
 ALLOWED_ORIGINS = [
     o.strip()
     for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
@@ -22,6 +24,6 @@ DEBUG_TEXT = os.getenv("DEBUG_TEXT", "") == "1"
 # --- OCR speed settings (see README, "Speed"). Leave the model names empty to use the library default.
 # Longest image side the text-detection step works at. Smaller is faster but may miss tiny print.
 OCR_DET_MAX_SIDE = int(os.getenv("OCR_DET_MAX_SIDE", "1280"))
-OCR_DET_MODEL = os.getenv("OCR_DET_MODEL", "")   # e.g. PP-OCRv5_mobile_det (lighter, faster)
-OCR_REC_MODEL = os.getenv("OCR_REC_MODEL", "")   # e.g. PP-OCRv5_mobile_rec
+OCR_DET_MODEL = os.getenv("OCR_DET_MODEL", "PP-OCRv5_mobile_det")  # set to "" for the heavier default model
+OCR_REC_MODEL = os.getenv("OCR_REC_MODEL", "PP-OCRv5_mobile_rec")  # set to "" for the heavier default model
 OCR_CPU_THREADS = int(os.getenv("OCR_CPU_THREADS", "0"))  # 0 = library default

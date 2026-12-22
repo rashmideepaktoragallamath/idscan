@@ -25,6 +25,8 @@ def test_speed_settings_are_passed(monkeypatch):
                "text_det_limit_type", "text_det_limit_side_len"}
     mod, calls = _fake_paddleocr(allowed)
     monkeypatch.setitem(sys.modules, "paddleocr", mod)
+    monkeypatch.setattr(config, "OCR_DET_MODEL", "")   # the default is now the mobile models
+    monkeypatch.setattr(config, "OCR_REC_MODEL", "")
     ocr._build_engine()
     assert calls[-1]["text_det_limit_type"] == "max"
     assert calls[-1]["text_det_limit_side_len"] == config.OCR_DET_MAX_SIDE
@@ -33,6 +35,8 @@ def test_speed_settings_are_passed(monkeypatch):
 def test_falls_back_when_options_are_unknown(monkeypatch):
     mod, calls = _fake_paddleocr({"lang", "use_doc_orientation_classify", "use_doc_unwarping", "use_textline_orientation"})
     monkeypatch.setitem(sys.modules, "paddleocr", mod)
+    monkeypatch.setattr(config, "OCR_DET_MODEL", "")
+    monkeypatch.setattr(config, "OCR_REC_MODEL", "")
     assert ocr._build_engine() is not None      # still starts, just without the speed options
     assert "text_det_limit_type" not in calls[-1]
 
