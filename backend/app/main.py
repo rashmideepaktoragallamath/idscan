@@ -4,10 +4,10 @@ import logging
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import config, imaging, ocr, scan
+from . import config, imaging, ocr, ratelimit, scan
 
 # Log events only. Never log names, numbers or file contents.
 logging.basicConfig(level=logging.INFO)
@@ -41,7 +41,8 @@ def health():
 
 
 @app.post("/api/scan")
-async def scan_document(file: UploadFile = File(...), password: str | None = Form(None)):
+async def scan_document(request: Request, file: UploadFile = File(...), password: str | None = Form(None)):
+    ratelimit.check(request)
     limit = config.MAX_FILE_MB * 1024 * 1024
     data = await file.read(limit + 1)
     if len(data) > limit:
