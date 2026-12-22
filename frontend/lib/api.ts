@@ -56,3 +56,6 @@ export async function scanFile(file: File, password?: string): Promise<ScanResul
   }
   return (await res.json()) as ScanResult;
 }
+
+
+

@@ -123,6 +123,7 @@ export default function Home() {
                 <li>Files are read in memory and never saved.</li>
                 <li>Aadhaar numbers are shown as XXXX XXXX 1234.</li>
                 <li>PAN and licence numbers stay hidden until you press Show.</li>
+                <li>This is a demo. Please use sample cards, not real ID documents.</li>
               </ul>
             </section>
 
