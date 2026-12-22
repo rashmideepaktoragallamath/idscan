@@ -33,7 +33,7 @@ idscan/
     app/documents/pan.py       PAN by labels (fallback by order), OCR-confusion fixing, 5th-letter check
     app/documents/licence.py   by labels + patterns, state-code check, validity/expiry
     app/documents/common.py    shared label/date helpers
-    tests/                 43 tests (all pass)
+    tests/                 35 tests (all pass)
     scripts/time_ocr.py    compares OCR speed settings on a card image (run locally)
     Dockerfile  requirements.txt  pytest.ini
   frontend/
@@ -70,20 +70,6 @@ NOT verified
   the user must run the script and report the timings. PaddleOCR in use shows PP-OCRv6 medium models; the
   mobile model names in the script are the PP-OCRv5 ones from the docs and may need adjusting.
 - No database by design. Models are pretrained PaddleOCR models, nothing trained by us; field extraction is rules.
-
-## Update 18 Dec (later)
-- **Secure QR root cause found and fixed.** The secure-QR text is a decimal number of about 5,000 to 7,000 digits and
-  Python 3.10.7+/3.11+ refuse `int()` on more than 4,300 digits, so every real secure QR failed and fell back to OCR.
-  `aadhaar.py` now raises the limit to 13,000 and refuses longer text. Tested with a 2.6 KB photo+signature payload
-  (fails without the fix, passes with it). NOT yet confirmed on the user's real card.
-  The secure QR is compressed and signed, NOT encrypted: no decryption is needed. The earlier idea of a
-  `read_qr_raw_bytes` / `parse_secure_qr` stub is unnecessary; zxing-cpp results have `.bytes`, not `.raw_bytes`.
-- The user's other-assistant changes were merged: scan.py try/except fallbacks (log error type only),
-  weaker Aadhaar clues in detect.py (now only count when a 12-digit number is present and no PAN/licence score >= 3),
-  OCR_MAX_SIDE default 1200.
-- PAN: the 4th-character check is correct (valid: P C H F A T B L J G). The standard sample PAN ABCDE1234F has D,
-  so it always warns. The warning now names the character and the valid list.
-- 43 tests pass.
 
 ## Next steps
 1. User runs backend + `npm run dev` locally, tests real PAN and licence images, and reports output; tune parsers.
