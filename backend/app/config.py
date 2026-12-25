@@ -21,9 +21,19 @@ ALLOWED_ORIGINS = [
 # For local troubleshooting only: it contains the personal details from the document.
 DEBUG_TEXT = os.getenv("DEBUG_TEXT", "") == "1"
 
-# --- OCR speed settings (see README, "Speed"). Leave the model names empty to use the library default.
+# --- OCR speed & robustness settings (see README, "Speed"). Leave model names empty for the library default.
 # Longest image side the text-detection step works at. Smaller is faster but may miss tiny print.
 OCR_DET_MAX_SIDE = int(os.getenv("OCR_DET_MAX_SIDE", "1280"))
 OCR_DET_MODEL = os.getenv("OCR_DET_MODEL", "PP-OCRv5_mobile_det")  # set to "" for the heavier default model
 OCR_REC_MODEL = os.getenv("OCR_REC_MODEL", "PP-OCRv5_mobile_rec")  # set to "" for the heavier default model
 OCR_CPU_THREADS = int(os.getenv("OCR_CPU_THREADS", "0"))  # 0 = library default
+
+# Downscaled side used only when probing 90/180/270 degree rotations on unreadable/sideways photos.
+OCR_ORIENT_SIDE = int(os.getenv("OCR_ORIENT_SIDE", "640"))
+# Confidence below which a field is flagged for manual checking and eligible for hi-res ROI re-read.
+OCR_LOW_CONF = float(os.getenv("OCR_LOW_CONF", "0.85"))
+# Preprocessing stages (all run locally with OpenCV; disable individually for testing if needed).
+OCR_ENABLE_CARD_CROP = os.getenv("OCR_ENABLE_CARD_CROP", "1") == "1"
+OCR_ENABLE_DESKEW = os.getenv("OCR_ENABLE_DESKEW", "1") == "1"
+OCR_ENABLE_ORIENTATION_RETRY = os.getenv("OCR_ENABLE_ORIENTATION_RETRY", "1") == "1"
+OCR_ENABLE_ROI_REREAD = os.getenv("OCR_ENABLE_ROI_REREAD", "1") == "1"
