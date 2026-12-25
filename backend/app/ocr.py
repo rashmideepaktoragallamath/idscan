@@ -1,5 +1,7 @@
 """PaddleOCR wrapper. The model is loaded ONCE and reused for every scan."""
+from dataclasses import dataclass
 import logging
+import math
 import threading
 
 import numpy as np
@@ -10,6 +12,29 @@ log = logging.getLogger("idscan")
 
 _engine = None
 _lock = threading.Lock()
+
+
+@dataclass(frozen=True)
+class OcrItem:
+    """One detected text box with confidence score and geometry."""
+
+    text: str
+    conf: float
+    box: tuple[float, float, float, float]  # (x1, y1, x2, y2)
+    angle: float  # degrees, normalized to [-45, 45]
+    height: float
+
+    @property
+    def y_center(self) -> float:
+        return (self.box[1] + self.box[3]) / 2.0
+
+    @property
+    def x_min(self) -> float:
+        return self.box[0]
+
+    @property
+    def width(self) -> float:
+        return max(0.0, self.box[2] - self.box[0])
 
 
 def _build_engine():
@@ -55,46 +80,154 @@ def warm_up() -> None:
     get_engine()
 
 
-def read_lines(img_bgr: np.ndarray) -> list[str]:
-    """Return the text lines found in the image, top to bottom."""
+def _poly_angle(pts: np.ndarray) -> float:
+    """Estimate text baseline angle in degrees from a polygon or rectangle."""
+    if pts.shape[0] < 4:
+        return 0.0
+    dx = float(pts[1, 0] - pts[0, 0])
+    dy = float(pts[1, 1] - pts[0, 1])
+    if abs(dx) < 1e-3 and abs(dy) < 1e-3:
+        return 0.0
+    angle = math.degrees(math.atan2(dy, dx))
+    # Normalize to [-45, 45] so vertical boxes don't distort fine skew.
+    while angle > 45.0:
+        angle -= 90.0
+    while angle < -45.0:
+        angle += 90.0
+    return angle
+
+
+def _make_item(box_raw, text: str, conf: float) -> OcrItem:
+    arr = np.array(box_raw, dtype=np.float32) if box_raw is not None else np.zeros((0, 2), dtype=np.float32)
+    if arr.size == 0:
+        return OcrItem(text=text, conf=conf, box=(0.0, 0.0, 0.0, 0.0), angle=0.0, height=0.0)
+    if arr.ndim == 1 and arr.size == 4:
+        x1, y1, x2, y2 = float(arr[0]), float(arr[1]), float(arr[2]), float(arr[3])
+        return OcrItem(text=text, conf=conf, box=(x1, y1, x2, y2), angle=0.0, height=max(0.0, y2 - y1))
+    pts = arr.reshape(-1, 2)
+    x1 = float(pts[:, 0].min())
+    y1 = float(pts[:, 1].min())
+    x2 = float(pts[:, 0].max())
+    y2 = float(pts[:, 1].max())
+    return OcrItem(
+        text=text,
+        conf=conf,
+        box=(x1, y1, x2, y2),
+        angle=_poly_angle(pts),
+        height=max(0.0, y2 - y1),
+    )
+
+
+def read_items(img_bgr: np.ndarray, min_conf: float = 0.4) -> list[OcrItem]:
+    """Return text boxes with confidence scores, coordinates, height and angle."""
     engine = get_engine()
+    items: list[OcrItem] = []
 
     if hasattr(engine, "predict"):  # 3.x
         results = engine.predict(img_bgr)
-        items: list[tuple[float, float, str]] = []
-        heights: list[float] = []
         for res in results:
             data = res.json["res"] if hasattr(res, "json") else res
             texts = data.get("rec_texts", [])
             scores = data.get("rec_scores", [])
-            boxes = data.get("rec_boxes", data.get("dt_polys", []))
+            # Prefer polygons when present so we can measure skew angle accurately.
+            polys = data.get("dt_polys")
+            boxes = polys if polys is not None and len(polys) else data.get("rec_boxes", [])
             for i, text in enumerate(texts):
-                if scores and scores[i] < 0.4:
+                conf = float(scores[i]) if i < len(scores) else 1.0
+                if conf < min_conf:
                     continue
-                box = np.array(boxes[i]) if i < len(boxes) else np.zeros((1, 2))
-                y = float(box.reshape(-1, 2)[:, 1].mean()) if box.size else 0.0
-                x = float(box.reshape(-1, 2)[:, 0].min()) if box.size else 0.0
-                if box.size:
-                    pts = box.reshape(-1, 2)
-                    heights.append(float(pts[:, 1].max() - pts[:, 1].min()))
-                items.append((y, x, text))
+                t = str(text).strip()
+                if not t:
+                    continue
+                box = boxes[i] if i < len(boxes) else None
+                items.append(_make_item(box, t, conf))
     else:  # 2.x
         raw = engine.ocr(img_bgr, cls=True) or [[]]
-        items = []
-        heights = []
         for box, (text, score) in raw[0] or []:
-            if score < 0.4:
+            conf = float(score)
+            if conf < min_conf:
                 continue
-            pts = np.array(box)
-            heights.append(float(pts[:, 1].max() - pts[:, 1].min()))
-            items.append((float(pts[:, 1].mean()), float(pts[:, 0].min()), text))
+            t = str(text).strip()
+            if not t:
+                continue
+            items.append(_make_item(box, t, conf))
+    return items
 
-    # Rows are told apart by text height: small print on a card needs a tighter limit than 12 px,
+
+def read_text_crop(crop_bgr: np.ndarray, min_conf: float = 0.35) -> tuple[str, float]:
+    """Re-read a small high-resolution ROI crop. Returns (joined_text, avg_confidence)."""
+    items = read_items(crop_bgr, min_conf=min_conf)
+    if not items:
+        return "", 0.0
+    lines = group_items_into_lines(items)
+    text = " ".join(lines).strip()
+    avg_conf = sum(it.conf for it in items) / len(items)
+    return text, avg_conf
+
+
+def estimate_skew_angle(items: list[OcrItem]) -> float:
+    """Estimate fine skew angle (degrees) from wide, confident text boxes.
+
+    Returns 0.0 when text is already level (< 1.5 deg) or too sparse to be trustworthy.
+    """
+    angles = [
+        it.angle
+        for it in items
+        if it.conf >= 0.5 and it.height >= 6.0 and it.width >= 2.0 * it.height
+    ]
+    if len(angles) < 3:
+        return 0.0
+    med = float(np.median(angles))
+    if 1.5 <= abs(med) <= 25.0:
+        return med
+    return 0.0
+
+
+def _row_tolerance(items: list[OcrItem]) -> float:
+    # Small print on a card needs a tighter limit than 12 px,
     # otherwise two neighbouring lines (Name / S/DW of) are glued into one.
-    tol = 12.0
-    if heights:
-        tol = min(12.0, max(4.0, 0.6 * float(np.median(heights))))
-    return _group_into_lines(items, tol)
+    heights = [it.height for it in items if it.height > 0]
+    if not heights:
+        return 12.0
+    return min(12.0, max(4.0, 0.6 * float(np.median(heights))))
+
+
+def group_items_with_meta(
+    items: list[OcrItem], tol: float | None = None
+) -> list[tuple[str, float, tuple[float, float, float, float]]]:
+    """Group OcrItems into reading-order rows, keeping row confidence and union bounding box."""
+    if not items:
+        return []
+    tol = _row_tolerance(items) if tol is None else tol
+    ordered = sorted(items, key=lambda it: (it.y_center, it.x_min))
+    rows: list[list[OcrItem]] = [[ordered[0]]]
+    for it in ordered[1:]:
+        if abs(it.y_center - rows[-1][-1].y_center) <= tol:
+            rows[-1].append(it)
+        else:
+            rows.append([it])
+
+    out: list[tuple[str, float, tuple[float, float, float, float]]] = []
+    for row in rows:
+        row.sort(key=lambda r: r.x_min)
+        text = " ".join(r.text for r in row)
+        weights = [max(1, len(r.text)) for r in row]
+        conf = sum(r.conf * w for r, w in zip(row, weights)) / sum(weights)
+        x1 = min(r.box[0] for r in row)
+        y1 = min(r.box[1] for r in row)
+        x2 = max(r.box[2] for r in row)
+        y2 = max(r.box[3] for r in row)
+        out.append((text, conf, (x1, y1, x2, y2)))
+    return out
+
+
+def group_items_into_lines(items: list[OcrItem], tol: float | None = None) -> list[str]:
+    return [text for text, _, _ in group_items_with_meta(items, tol=tol)]
+
+
+def read_lines(img_bgr: np.ndarray) -> list[str]:
+    """Return the text lines found in the image, top to bottom."""
+    return group_items_into_lines(read_items(img_bgr))
 
 
 def _group_into_lines(items: list[tuple[float, float, str]], tol: float = 12.0) -> list[str]:
