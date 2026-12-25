@@ -142,6 +142,10 @@ def result_from_qr(fields: dict) -> dict:
 
 # ------------------------------------------------------------------ OCR text
 _NUMBER = re.compile(r"(?<!\d)(?<!\d )(\d{4}) ?(\d{4}) ?(\d{4})(?! ?\d)")
+# Partial / masked Aadhaar patterns (e.g. a thumb covering part of the number, or 'XXXX XXXX 1234').
+_PARTIAL_NUMBER = re.compile(
+    r"(?<!\d)([0-9Xx*?_\-]{4})\s+([0-9Xx*?_\-]{4})(?:\s+([0-9Xx*?_\-]{2,4}))?(?!\d)"
+)
 _VID = re.compile(r"VID\s*[:\-]?\s*((?:\d{4}\s?){4})", re.I)
 _DOB = re.compile(
     r"(?:DOB|D\.O\.B|Date\s*of\s*Birth|जन्म\s*तिथि)\s*[:\-]?\s*(\d{2}\s?[/\-]\s?\d{2}\s?[/\-]\s?\d{4})", re.I)
@@ -171,10 +175,33 @@ def parse_text(lines: list[str]) -> dict:
     candidates = ["".join(m.groups()) for m in _NUMBER.finditer(text)]
     valid = [c for c in candidates if is_valid_aadhaar(c)]
     number = valid[0] if valid else (candidates[0] if candidates else "")
+    masked_number = mask_aadhaar(number) if number else ""
     checksum = "valid" if valid else ("invalid" if candidates else "not_found")
+    if not number:
+        # Partial / obscured fallback: keep Aadhaar privacy masking strictly intact.
+        for ln in lines:
+            if _VID.search(ln) or "VID" in ln.upper():
+                continue
+            pm = _PARTIAL_NUMBER.search(ln)
+            if not pm:
+                continue
+            groups = [g for g in pm.groups() if g]
+            # Must look like an Aadhaar number (not two ordinary words of X's).
+            digit_count = sum(ch.isdigit() for g in groups for ch in g)
+            if digit_count < 4:
+                continue
+            last_grp = groups[-1]
+            # Ensure we only reveal the trailing 4 digits when clearly present as the 3rd group.
+            if len(groups) == 3 and len(last_grp) == 4 and last_grp.isdigit():
+                masked_number = f"XXXX XXXX {last_grp}"
+            else:
+                masked_number = "XXXX XXXX ????"
+            checksum = "partial"
+            warnings.append("The Aadhaar number appears partially covered or cut off. Only readable trailing digits are shown.")
+            break
     if checksum == "invalid":
         warnings.append("The Aadhaar number did not pass the checksum. A digit may be misread.")
-    if not number:
+    if checksum == "not_found":
         warnings.append("No 12-digit Aadhaar number was found.")
 
     # Date of birth
@@ -227,7 +254,7 @@ def parse_text(lines: list[str]) -> dict:
             "name": name,
             "dob": dob,
             "gender": gender,
-            "aadhaar_number": mask_aadhaar(number) if number else "",
+            "aadhaar_number": masked_number,
             "vid": ("XXXX XXXX XXXX " + re.sub(r"\D", "", vid.group(1))[-4:]) if vid else "",
         },
         "checks": {
