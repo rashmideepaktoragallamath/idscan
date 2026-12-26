@@ -195,7 +195,7 @@ def find_and_warp_card(img_bgr: np.ndarray) -> tuple[np.ndarray, bool]:
         return img_bgr, False
 
     src = best_quad / scale
-    # Expand outward slightly (~2%) so text close to the card border is never clipped.
+    # Expand outward slightly (~2% per side) so text close to the card border is never clipped.
     center = src.mean(axis=0, keepdims=True)
     src = center + (src - center) * 1.04
     src[:, 0] = np.clip(src[:, 0], 0, w - 1)
