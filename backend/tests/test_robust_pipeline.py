@@ -156,3 +156,155 @@ def test_scan_roi_reread_upgrades_low_confidence_pan(monkeypatch):
     assert res["meta"]["roi_reread"] is True
     assert res["fields"]["pan_number"] == "ABCPK1234F"
     assert res["field_confidence"]["pan_number"] == 0.98
+
+
+def test_vertical_high_conf_boxes_trigger_90_270_retry(monkeypatch):
+    # Sideways card where OCR reads vertical text confidently (tall boxes) and misses name/father_name.
+    raw = np.full((600, 380, 3), 255, dtype=np.uint8)
+    monkeypatch.setattr(config, "OCR_ENABLE_CARD_CROP", False)
+    monkeypatch.setattr(config, "OCR_ENABLE_DESKEW", False)
+    monkeypatch.setattr(config, "OCR_ENABLE_ROI_REREAD", False)
+    monkeypatch.setattr(scan.qr, "read_qr_texts", lambda *_: [])
+
+    calls = []
+
+    def fake_read_items(img, min_conf=0.4):
+        h, w = img.shape[:2]
+        calls.append((h, w))
+        if h > w:
+            # Sideways (tall boxes, high conf, missing name & father_name).
+            return [
+                ocr.OcrItem("INCOME TAX DEPARTMENT", 0.96, (10, 10, 32, 220), 0.0, 210.0),
+                ocr.OcrItem("ABCPK1234F", 0.95, (50, 10, 72, 160), 0.0, 150.0),
+                ocr.OcrItem("DOB: 15/08/1994", 0.94, (90, 10, 112, 170), 0.0, 160.0),
+            ]
+        # Upright landscape pass fills all 5 fields.
+        return [
+            ocr.OcrItem("INCOME TAX DEPARTMENT", 0.96, (10, 10, 300, 36), 0.0, 26.0),
+            ocr.OcrItem("ABCPK1234F", 0.96, (10, 50, 190, 76), 0.0, 26.0),
+            ocr.OcrItem("Name", 0.95, (10, 90, 80, 112), 0.0, 22.0),
+            ocr.OcrItem("RAHUL KUMAR", 0.95, (10, 120, 220, 146), 0.0, 26.0),
+            ocr.OcrItem("Father's Name", 0.95, (10, 156, 170, 178), 0.0, 22.0),
+            ocr.OcrItem("MOHAN KUMAR", 0.95, (10, 186, 220, 212), 0.0, 26.0),
+            ocr.OcrItem("DOB: 15/08/1994", 0.95, (10, 222, 210, 248), 0.0, 26.0),
+        ]
+
+    monkeypatch.setattr(ocr, "read_items", fake_read_items)
+    res = scan.scan_images([raw])
+    assert res["meta"]["rotated_deg"] in (90, 270)
+    assert res["fields"]["name"] == "RAHUL KUMAR"
+    assert res["fields"]["father_name"] == "MOHAN KUMAR"
+    # Should have stopped early on first good horizontal pass (no wasted 180 probe).
+    assert len(calls) <= 3
+
+
+def test_missing_name_on_pan_triggers_upside_down_180_first(monkeypatch):
+    raw = np.full((320, 500, 3), 255, dtype=np.uint8)
+    monkeypatch.setattr(config, "OCR_ENABLE_CARD_CROP", False)
+    monkeypatch.setattr(config, "OCR_ENABLE_DESKEW", False)
+    monkeypatch.setattr(config, "OCR_ENABLE_ROI_REREAD", False)
+    monkeypatch.setattr(scan.qr, "read_qr_texts", lambda *_: [])
+
+    rotations_probed = []
+    orig_rot = imaging.rotate_90
+
+    def spy_rot(img, deg):
+        rotations_probed.append(deg)
+        return orig_rot(img, deg)
+
+    monkeypatch.setattr(imaging, "rotate_90", spy_rot)
+    count = {"n": 0}
+
+    def fake_read_items(img, min_conf=0.4):
+        count["n"] += 1
+        if count["n"] == 1:
+            # 0-deg: horizontal, high conf, but name is empty!
+            return [
+                ocr.OcrItem("INCOME TAX DEPARTMENT", 0.96, (10, 10, 300, 36), 0.0, 26.0),
+                ocr.OcrItem("ABCPK1234F", 0.95, (10, 50, 190, 76), 0.0, 26.0),
+                ocr.OcrItem("DOB: 15/08/1994", 0.94, (10, 90, 210, 116), 0.0, 26.0),
+            ]
+        # 180-deg probe: fills all 5 fields -> stops immediately.
+        return [
+            ocr.OcrItem("INCOME TAX DEPARTMENT", 0.96, (10, 10, 300, 36), 0.0, 26.0),
+            ocr.OcrItem("ABCPK1234F", 0.96, (10, 50, 190, 76), 0.0, 26.0),
+            ocr.OcrItem("Name", 0.95, (10, 90, 80, 112), 0.0, 22.0),
+            ocr.OcrItem("RAHUL KUMAR", 0.95, (10, 120, 220, 146), 0.0, 26.0),
+            ocr.OcrItem("Father's Name", 0.95, (10, 156, 170, 178), 0.0, 22.0),
+            ocr.OcrItem("MOHAN KUMAR", 0.95, (10, 186, 220, 212), 0.0, 26.0),
+            ocr.OcrItem("DOB: 15/08/1994", 0.95, (10, 222, 210, 248), 0.0, 26.0),
+        ]
+
+    monkeypatch.setattr(ocr, "read_items", fake_read_items)
+    res = scan.scan_images([raw])
+    assert rotations_probed[0] == 180
+    assert res["meta"]["rotated_deg"] == 180
+    assert res["fields"]["name"] == "RAHUL KUMAR"
+    assert res["fields"]["father_name"] == "MOHAN KUMAR"
+
+
+def test_scan_time_budget_skips_retries(monkeypatch):
+    raw = np.full((320, 500, 3), 255, dtype=np.uint8)
+    monkeypatch.setattr(config, "OCR_ENABLE_CARD_CROP", False)
+    monkeypatch.setattr(config, "OCR_MAX_SCAN_SECONDS", 0.01)
+    monkeypatch.setattr(scan.qr, "read_qr_texts", lambda *_: [])
+
+    calls = {"n": 0}
+    orig_perf = scan.time.perf_counter
+    t_now = [100.0]
+
+    def fake_perf():
+        return t_now[0]
+
+    def fake_read_items(img, min_conf=0.4):
+        calls["n"] += 1
+        t_now[0] += 5.0  # first OCR pass consumes the entire budget
+        return [ocr.OcrItem("??", 0.41, (10, 10, 30, 30), 0.0, 20.0)]
+
+    monkeypatch.setattr(scan.time, "perf_counter", fake_perf)
+    monkeypatch.setattr(ocr, "read_items", fake_read_items)
+    res = scan.scan_images([raw])
+    assert calls["n"] == 1
+    assert res["document_type"] == "unknown"
+    assert orig_perf() > 0
+
+
+def test_uncropped_fallback_beats_clipped_crop(monkeypatch):
+    raw = np.full((400, 640, 3), 255, dtype=np.uint8)
+    cropped = np.full((320, 520, 3), 255, dtype=np.uint8)
+    monkeypatch.setattr(config, "OCR_ENABLE_CARD_CROP", True)
+    monkeypatch.setattr(config, "OCR_ENABLE_ORIENTATION_RETRY", False)
+    monkeypatch.setattr(config, "OCR_ENABLE_DESKEW", False)
+    monkeypatch.setattr(config, "OCR_ENABLE_ROI_REREAD", False)
+    monkeypatch.setattr(scan.qr, "read_qr_texts", lambda *_: [])
+    monkeypatch.setattr(imaging, "find_and_warp_card", lambda img: (cropped, True))
+
+    def fake_read_items(img, min_conf=0.4):
+        if img.shape[0] == 320:  # clipped crop missed licence_number and name
+            return [
+                ocr.OcrItem("Driving Licence", 0.94, (10, 10, 200, 34), 0.0, 24.0),
+                ocr.OcrItem("DOB: 02/03/1998", 0.93, (10, 50, 200, 74), 0.0, 24.0),
+            ]
+        # uncropped image recovers licence_number + name + DOB
+        return [
+            ocr.OcrItem("Driving Licence", 0.95, (10, 10, 200, 34), 0.0, 24.0),
+            ocr.OcrItem("DL No: KA01 20150012345", 0.96, (10, 45, 290, 70), 0.0, 25.0),
+            ocr.OcrItem("Name: PRIYA NAIR", 0.95, (10, 80, 240, 105), 0.0, 25.0),
+            ocr.OcrItem("DOB: 02/03/1998", 0.94, (10, 115, 210, 140), 0.0, 25.0),
+        ]
+
+    monkeypatch.setattr(ocr, "read_items", fake_read_items)
+    res = scan.scan_images([raw])
+    assert res["meta"]["card_cropped"] is False
+    assert res["fields"]["licence_number"] == "KA01 20150012345"
+    assert res["fields"]["name"] == "PRIYA NAIR"
+
+
+def test_estimate_skew_angle_handles_tilted_axis_aligned_height():
+    # At ~15 deg tilt, axis-aligned height inflates from ~20px to ~72px, so width/height < 2.0 on medium boxes.
+    items = [
+        ocr.OcrItem("DL No: KA01", 0.95, (10, 10, 130, 82), -15.0, 72.0),
+        ocr.OcrItem("Name: PRIYA", 0.94, (10, 100, 120, 168), -14.8, 68.0),
+        ocr.OcrItem("DOB: 02/03/98", 0.96, (10, 190, 140, 265), -15.2, 75.0),
+    ]
+    assert -15.5 <= ocr.estimate_skew_angle(items) <= -14.5
