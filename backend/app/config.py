@@ -29,7 +29,9 @@ OCR_REC_MODEL = os.getenv("OCR_REC_MODEL", "PP-OCRv5_mobile_rec")  # set to "" f
 OCR_CPU_THREADS = int(os.getenv("OCR_CPU_THREADS", "0"))  # 0 = library default
 
 # Downscaled side used only when probing 90/180/270 degree rotations on unreadable/sideways photos.
-OCR_ORIENT_SIDE = int(os.getenv("OCR_ORIENT_SIDE", "640"))
+OCR_ORIENT_SIDE = int(os.getenv("OCR_ORIENT_SIDE", "480"))
+# Total wall-clock budget (seconds) per scan for optional retries (orientation, deskew, contrast, ROI).
+OCR_MAX_SCAN_SECONDS = float(os.getenv("OCR_MAX_SCAN_SECONDS", "12.0"))
 # Confidence below which a field is flagged for manual checking and eligible for hi-res ROI re-read.
 OCR_LOW_CONF = float(os.getenv("OCR_LOW_CONF", "0.85"))
 # Preprocessing stages (all run locally with OpenCV; disable individually for testing if needed).
