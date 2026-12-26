@@ -80,21 +80,28 @@ def warm_up() -> None:
     get_engine()
 
 
-def _poly_angle(pts: np.ndarray) -> float:
-    """Estimate text baseline angle in degrees from a polygon or rectangle."""
+def _poly_angle_and_dims(pts: np.ndarray) -> tuple[float, float, float]:
+    """Return (baseline_angle_deg, edge_width, edge_height) from a 4-point polygon."""
     if pts.shape[0] < 4:
-        return 0.0
+        return 0.0, 0.0, 0.0
     dx = float(pts[1, 0] - pts[0, 0])
     dy = float(pts[1, 1] - pts[0, 1])
+    w = math.hypot(dx, dy)
+    h = math.hypot(float(pts[3, 0] - pts[0, 0]), float(pts[3, 1] - pts[0, 1]))
     if abs(dx) < 1e-3 and abs(dy) < 1e-3:
-        return 0.0
+        return 0.0, w, h
     angle = math.degrees(math.atan2(dy, dx))
     # Normalize to [-45, 45] so vertical boxes don't distort fine skew.
     while angle > 45.0:
         angle -= 90.0
     while angle < -45.0:
         angle += 90.0
-    return angle
+    return angle, w, h
+
+
+def _poly_angle(pts: np.ndarray) -> float:
+    """Estimate text baseline angle in degrees from a polygon or rectangle."""
+    return _poly_angle_and_dims(pts)[0]
 
 
 def _make_item(box_raw, text: str, conf: float) -> OcrItem:
@@ -109,11 +116,12 @@ def _make_item(box_raw, text: str, conf: float) -> OcrItem:
     y1 = float(pts[:, 1].min())
     x2 = float(pts[:, 0].max())
     y2 = float(pts[:, 1].max())
+    angle, _, _ = _poly_angle_and_dims(pts)
     return OcrItem(
         text=text,
         conf=conf,
         box=(x1, y1, x2, y2),
-        angle=_poly_angle(pts),
+        angle=angle,
         height=max(0.0, y2 - y1),
     )
 
@@ -165,16 +173,30 @@ def read_text_crop(crop_bgr: np.ndarray, min_conf: float = 0.35) -> tuple[str, f
     return text, avg_conf
 
 
+def is_mostly_vertical(items: list[OcrItem]) -> bool:
+    """True when most detected text boxes are taller than wide (card is sideways: 90 or 270 deg)."""
+    measured = [it for it in items if max(it.width, it.height) >= 6.0 and len(it.text.strip()) >= 2]
+    if len(measured) < 2:
+        return False
+    tall = sum(1 for it in measured if it.height > it.width)
+    return tall > len(measured) / 2.0
+
+
 def estimate_skew_angle(items: list[OcrItem]) -> float:
     """Estimate fine skew angle (degrees) from wide, confident text boxes.
 
     Returns 0.0 when text is already level (< 1.5 deg) or too sparse to be trustworthy.
     """
-    angles = [
-        it.angle
-        for it in items
-        if it.conf >= 0.5 and it.height >= 6.0 and it.width >= 2.0 * it.height
-    ]
+    angles: list[float] = []
+    for it in items:
+        if it.conf < 0.5 or it.height < 6.0:
+            continue
+        # Estimate true unrotated thickness so 10-20 deg tilt does not inflate height out of range.
+        rad = math.radians(abs(it.angle))
+        approx_w = it.width / max(math.cos(rad), 0.5)
+        approx_h = max(4.0, it.height - it.width * math.sin(rad))
+        if approx_w >= 2.0 * approx_h or it.width >= 2.0 * it.height:
+            angles.append(it.angle)
     if len(angles) < 3:
         return 0.0
     med = float(np.median(angles))
