@@ -80,6 +80,9 @@ export function describeChecks(result: ScanResult): CheckLine[] {
     case "not_available":
       out.push({ tone: "info", text: "Checksum not run. The QR code holds only the last 4 digits." });
       break;
+    case "partial":
+      out.push({ tone: "bad", text: "The Aadhaar number appears partially covered or cut off." });
+      break;
     case "not_found":
       out.push({ tone: "bad", text: "No 12-digit Aadhaar number was found." });
       break;
@@ -91,6 +94,9 @@ export function describeChecks(result: ScanResult): CheckLine[] {
       break;
     case "invalid":
       out.push({ tone: "bad", text: "The PAN format is not valid. A character may be misread." });
+      break;
+    case "partial":
+      out.push({ tone: "bad", text: "The PAN appears partially covered or cut off." });
       break;
     case "not_found":
       out.push({ tone: "bad", text: "No PAN was found." });
@@ -105,6 +111,9 @@ export function describeChecks(result: ScanResult): CheckLine[] {
       break;
     case "invalid":
       out.push({ tone: "bad", text: "The state code in the licence number is not recognised." });
+      break;
+    case "partial":
+      out.push({ tone: "bad", text: "The licence number appears partially covered or cut off." });
       break;
     case "not_found":
       out.push({ tone: "bad", text: "No licence number was found." });

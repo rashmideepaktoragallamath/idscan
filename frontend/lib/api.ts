@@ -3,6 +3,15 @@ export const MAX_MB = Number(process.env.NEXT_PUBLIC_MAX_MB ?? 10);
 
 export type DocType = "aadhaar" | "pan" | "driving_licence" | "unknown";
 
+export interface ScanMeta {
+  card_cropped?: boolean;
+  rotated_deg?: number;
+  deskew_deg?: number;
+  enhanced_retry?: boolean;
+  roi_reread?: boolean;
+  quality_warnings?: string[];
+}
+
 export interface ScanResult {
   document_type: DocType;
   supported: boolean;
@@ -10,6 +19,8 @@ export interface ScanResult {
   fields: Record<string, string>;
   checks: Record<string, string | boolean>;
   warnings: string[];
+  field_confidence?: Record<string, number>;
+  meta?: ScanMeta;
   processing_ms?: number;
 }
 

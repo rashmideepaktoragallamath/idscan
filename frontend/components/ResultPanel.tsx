@@ -48,6 +48,14 @@ export default function ResultPanel({ result, onReset }: { result: ScanResult; o
   // Problems are already listed in the notice above, so this list shows only what passed or was skipped.
   const checks = describeChecks(result).filter((c) => c.tone !== "bad");
   const seconds = result.processing_ms ? (result.processing_ms / 1000).toFixed(1) : null;
+  const conf = result.field_confidence ?? {};
+  const meta = result.meta;
+  const adjustments: string[] = [];
+  if (meta?.card_cropped) adjustments.push("Auto-cropped");
+  if (meta?.rotated_deg) adjustments.push(`Rotated ${meta.rotated_deg}°`);
+  if (meta?.deskew_deg) adjustments.push(`Straightened ${Math.abs(meta.deskew_deg).toFixed(1)}°`);
+  if (meta?.enhanced_retry) adjustments.push("Enhanced contrast");
+  if (meta?.roi_reread) adjustments.push("Hi-res re-read");
 
   return (
     <section className="panel" aria-live="polite">
@@ -57,6 +65,15 @@ export default function ResultPanel({ result, onReset }: { result: ScanResult; o
           <span>{result.source === "qr" ? "Read from the QR code" : "Read from the printed text"}</span>
           {seconds && <span>Took {seconds} s</span>}
         </p>
+        {adjustments.length > 0 && (
+          <ul className="panel__tags" aria-label="Image adjustments">
+            {adjustments.map((tag) => (
+              <li key={tag} className="tag">
+                {tag}
+              </li>
+            ))}
+          </ul>
+        )}
       </header>
 
       {result.warnings.length > 0 && (
@@ -74,6 +91,8 @@ export default function ResultPanel({ result, onReset }: { result: ScanResult; o
         {doc.fields.map((f) => {
           const value = result.fields[f.key];
           if (!value && f.optional) return null;
+          const score = typeof conf[f.key] === "number" ? conf[f.key] : null;
+          const confTone = score === null ? null : score < 0.65 ? "bad" : score < 0.85 ? "warn" : null;
           return (
             <div className="field" key={f.key}>
               <dt>{f.label}</dt>
@@ -88,6 +107,14 @@ export default function ResultPanel({ result, onReset }: { result: ScanResult; o
                   >
                     {revealed[f.key] ? "Hide" : "Show"}
                   </button>
+                )}
+                {value && confTone && (
+                  <span
+                    className={`badge badge--${confTone}`}
+                    title={`OCR confidence ${Math.round((score ?? 0) * 100)}%`}
+                  >
+                    {confTone === "bad" ? "Low confidence" : "Check"}
+                  </span>
                 )}
               </dd>
             </div>

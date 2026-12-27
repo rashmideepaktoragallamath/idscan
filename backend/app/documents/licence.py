@@ -17,6 +17,7 @@ STATE_CODES = {
 # e.g. KA01 20110012345, KA-0120110012345, DL-0420110149646
 DL_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{2})[\s\-/]?(\d{2})[\s\-/]?((?:19|20)\d{2})[\s\-/]?(\d{7})(?!\d)")
 DL_LABEL = re.compile(r"(?:d\.?\s?l\.?\s*(?:no|number)|licen[cs]e\s*(?:no|number)|dl\s*no)\s*[.:\-]*", re.I)
+_PARTIAL_DL = re.compile(r"([A-Z]{2})[\s\-/]?(\d{2})[\s\-/]?([0-9?*_\-]{4,11})")
 
 _NAME = re.compile(r"^\W*name\b\s*[:\-]?\s*", re.I)
 _REL = re.compile(
@@ -134,8 +135,19 @@ def parse_text(lines: list[str]) -> dict:
     text = "\n".join(lines)
 
     number, state_ok = find_dl_number(text)
+    partial_number = ""
     if not number:
-        warnings.append("No driving licence number was found.")
+        upper = text.upper()
+        for lm in DL_LABEL.finditer(upper):
+            seg = upper[lm.end(): lm.end() + 28]
+            pm = _PARTIAL_DL.search(seg)
+            if pm and pm.group(1) in STATE_CODES:
+                partial_number = f"{pm.group(1)}{pm.group(2)} {pm.group(3)}"
+                break
+        if partial_number:
+            warnings.append("The driving licence number appears partially covered or cut off. Please check it.")
+        else:
+            warnings.append("No driving licence number was found.")
     elif not state_ok:
         warnings.append("The state code in the licence number is not recognised. A character may be misread.")
 
@@ -192,7 +204,12 @@ def parse_text(lines: list[str]) -> dict:
     pin = _PIN.search(address)
 
     checks: dict = {
-        "licence_number_format": "valid" if number and state_ok else ("invalid" if number else "not_found"),
+        "licence_number_format": (
+            "valid" if number and state_ok
+            else "invalid" if number
+            else "partial" if partial_number
+            else "not_found"
+        ),
     }
     if number:
         year = int(number.split()[1][:4])
@@ -208,7 +225,7 @@ def parse_text(lines: list[str]) -> dict:
     return {
         "source": "ocr",
         "fields": {
-            "licence_number": number,
+            "licence_number": number or partial_number,
             "name": name,
             "relative_name": rel,
             "dob": dob,

@@ -23,6 +23,8 @@ _TO_DIGIT = {"O": "0", "I": "1", "L": "1", "S": "5", "B": "8", "Z": "2", "G": "6
 _NAME_VAL = re.compile(r"(?:^|[/\s])name\s*[:\-]\s*(\S.*)$", re.I)
 _FATHER_VAL = re.compile(r"father'?s?\s*name\s*[:\-]?\s*(\S.*)$", re.I)
 _DOB = re.compile(r"date\s*of\s*birth|d\.?o\.?b\.?|जन्म", re.I)
+# Partial PAN token when 1-2 characters are obscured/glared/cut off.
+_PARTIAL_PAN = re.compile(r"\b([A-Z]{5})([0-9?*_\-]{2,4})([A-Z?*_\-])?\b")
 
 
 def _fix(token: str) -> str | None:
@@ -89,8 +91,21 @@ def parse_text(lines: list[str]) -> dict:
     text = "\n".join(lines)
 
     pan = find_pan(lines)
+    partial_pan = ""
     if not pan:
-        warnings.append("No PAN number (format ABCDE1234F) was found.")
+        for line in lines:
+            u = line.upper()
+            for pm in _PARTIAL_PAN.finditer(u):
+                head, digits, tail = pm.group(1), pm.group(2), pm.group(3) or ""
+                if sum(c.isdigit() for c in digits) >= 2 and head[3] in ENTITY:
+                    partial_pan = f"{head}{digits}{tail}".ljust(10, "?")[:10]
+                    break
+            if partial_pan:
+                break
+        if partial_pan:
+            warnings.append("The PAN looks partially covered or cut off. Missing characters are shown as '?'.")
+        else:
+            warnings.append("No PAN number (format ABCDE1234F) was found.")
 
     # Name / father's name. The card prints Hindi and English together ('नाम / Name'), so labels are
     # recognised by their Latin letters only, and names are read from the Latin part of a line.
@@ -117,8 +132,14 @@ def parse_text(lines: list[str]) -> dict:
     dob = find_date(dob) if dob else find_date(text)
 
     # Checks
-    checks: dict = {"pan_format": "valid" if pan and PAN_RE.fullmatch(pan) else "not_found"}
-    entity = ENTITY.get(pan[3], "") if pan else ""
+    checks: dict = {
+        "pan_format": (
+            "valid" if pan and PAN_RE.fullmatch(pan)
+            else "partial" if partial_pan
+            else "not_found"
+        )
+    }
+    entity = ENTITY.get(pan[3], "") if pan else (ENTITY.get(partial_pan[3], "") if partial_pan else "")
     if pan and not entity:
         checks["pan_format"] = "invalid"
         warnings.append(
@@ -138,7 +159,7 @@ def parse_text(lines: list[str]) -> dict:
     return {
         "source": "ocr",
         "fields": {
-            "pan_number": pan,
+            "pan_number": pan or partial_pan,
             "name": name,
             "father_name": father,
             "dob": dob,
