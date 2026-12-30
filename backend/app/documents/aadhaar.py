@@ -16,6 +16,7 @@ import zlib
 import defusedxml.ElementTree as ET
 
 from ..validators import is_valid_aadhaar, mask_aadhaar
+from .common import has_unpronounceable_word
 
 # The secure QR text is one very long decimal number (about 5,000 to 7,000 digits). Python 3.10.7+ and
 # 3.11+ refuse to turn a string of more than 4,300 digits into an int, which made every real secure QR
@@ -151,16 +152,50 @@ _DOB = re.compile(
     r"(?:DOB|D\.O\.B|Date\s*of\s*Birth|जन्म\s*तिथि)\s*[:\-]?\s*(\d{2}\s?[/\-]\s?\d{2}\s?[/\-]\s?\d{4})", re.I)
 _ANY_DATE = re.compile(r"(?<!\d)(\d{2}[/\-]\d{2}[/\-]\d{4})(?!\d)")
 _YOB = re.compile(r"(?:Year\s*of\s*Birth|YOB)\s*[:\-]?\s*(\d{4})", re.I)
-_GENDER = re.compile(r"\b(MALE|FEMALE|TRANSGENDER)\b", re.I)
+# Not \b: the OCR often glues a stray symbol to the word ('可FEMALE'), and \b treats that as part of it.
+_GENDER = re.compile(r"(?<![A-Za-z])(FEMALE|MALE|TRANSGENDER)(?![A-Za-z])", re.I)
+_ADDR_LABEL = re.compile(r"\baddress\b\s*[:\-]?", re.I)
+_ADDR_STOP = re.compile(r"\bvid\b|help@|www\.|uidai|\b1947\b|\d{4}\s?\d{4}\s?\d{4}", re.I)
+_PIN6 = re.compile(r"(?<!\d)\d{6}(?!\d)")
 _NOT_A_NAME = re.compile(
     r"government|india|authority|unique|identification|uidai|aadhaar|aadhar|address|"
-    r"enrol|download|issue|vid|dob|birth|male|female|help|www|\.gov|\.in\b|mera|signature",
+    r"enrol|download|issue|vid|dob|birth|male|female|help|www|\.gov|\.in\b|mera|signature|"
+    r"hutter|shutt|ersto|stock|alamy|getty|sample|specimen",
     re.I)
+
+
+def _mostly_latin(s: str) -> bool:
+    chars = [c for c in s if not c.isspace()]
+    return bool(chars) and sum(c.isascii() for c in chars) >= 0.7 * len(chars)
+
+
+def _ocr_address(lines: list[str]) -> str:
+    """The English 'Address:' block on the back of the card (the Telugu/Hindi copy is skipped)."""
+    for i, ln in enumerate(lines):
+        m = _ADDR_LABEL.search(ln)
+        if not m:
+            continue
+        parts: list[str] = []
+        first = ln[m.end():].strip(" ,")
+        if first and _mostly_latin(first):
+            parts.append(first)
+        for nxt in lines[i + 1: i + 9]:
+            if _ADDR_STOP.search(nxt):
+                break
+            if not _mostly_latin(nxt):
+                continue
+            parts.append(nxt.strip(" ,"))
+            if _PIN6.search(nxt):
+                break
+        addr = re.sub(r"\s+", " ", ", ".join(p for p in parts if p)).strip(" ,")
+        if len(addr) >= 8:
+            return addr
+    return ""
 
 
 def _looks_like_name(line: str) -> bool:
     letters = re.sub(r"[^A-Za-z ]", "", line).strip()
-    if len(letters) < 3 or _NOT_A_NAME.search(line):
+    if len(letters) < 3 or _NOT_A_NAME.search(line) or has_unpronounceable_word(line):
         return False
     # mostly letters, no digits
     return not re.search(r"\d", line) and len(letters) >= 0.8 * len(line.strip())
@@ -241,9 +276,13 @@ def parse_text(lines: list[str]) -> dict:
             if _looks_like_name(ln):
                 name = re.sub(r"\s+", " ", ln).strip()
                 break
-    if not name:
+    address = _ocr_address(lines)
+    pin_m = _PIN6.search(address)
+    pincode = pin_m.group(0) if pin_m else ""
+    back_side = bool(address) and not dob and not name  # the back has the address, not name and date of birth
+    if not name and not back_side:
         warnings.append("Name could not be located reliably. Please check it.")
-    if not dob:
+    if not dob and not back_side:
         warnings.append("Date of birth was not found.")
 
     vid = _VID.search(text)
@@ -255,6 +294,8 @@ def parse_text(lines: list[str]) -> dict:
             "dob": dob,
             "gender": gender,
             "aadhaar_number": masked_number,
+            "address": address,
+            "pincode": pincode,
             "vid": ("XXXX XXXX XXXX " + re.sub(r"\D", "", vid.group(1))[-4:]) if vid else "",
         },
         "checks": {

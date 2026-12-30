@@ -8,9 +8,20 @@ DATE_RE = re.compile(r"(?<!\d)(\d{1,2})\s?[/\-.]\s?(\d{1,2})\s?[/\-.]\s?(\d{4})(
 _NOISE = re.compile(
     r"income\s*tax|govt|government|india|permanent|account|number|card|signature|department|"
     r"licen[cs]e|driving|union|transport|valid|issue|address|blood|authority|"
-    r"date|birth|father|name|dob|cov|class|vehicle|\bno\b|dl\b|http|www|\.gov|\.in\b",
+    r"date|birth|father|name|dob|cov|class|vehicle|\bno\b|dl\b|http|www|\.gov|\.in\b|"
+    r"\bdd\b|\bmm\b|\byyyy\b|inform|\breturn\b|floor|survey|plot\s*no",
     re.I,
 )
+_TITLES = {"MRS", "SMT", "MST", "MSS", "DRS"}
+
+
+def has_unpronounceable_word(s: str) -> bool:
+    """True if a word of 3+ letters has no vowel (HRT, RPR, HRC). Real names have vowels; Hindi text
+    that the OCR turned into Latin letters usually does not."""
+    return any(
+        len(w) >= 3 and w.upper() not in _TITLES and not re.search(r"[AEIOUYaeiouy]", w)
+        for w in re.findall(r"[A-Za-z]+", s)
+    )
 
 
 def fmt_date(m: re.Match) -> str:
@@ -37,7 +48,7 @@ def looks_like_name(line: str) -> bool:
     """Mostly letters, no digits, and not a label/heading."""
     s = line.strip()
     letters = re.sub(r"[^A-Za-z ]", "", s).strip()
-    if len(letters) < 3 or re.search(r"\d", s) or _NOISE.search(s):
+    if len(letters) < 3 or re.search(r"\d", s) or _NOISE.search(s) or has_unpronounceable_word(s):
         return False
     return len(letters) >= 0.8 * len(s)
 

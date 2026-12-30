@@ -79,6 +79,10 @@ def v_blur(img):
     return cv2.GaussianBlur(img, (0, 0), 2.2)
 
 
+def _blur(sigma):
+    return lambda img: cv2.GaussianBlur(img, (0, 0), sigma)
+
+
 def v_glare(img):
     h, w = img.shape[:2]
     yy, xx = np.mgrid[0:h, 0:w]
@@ -109,7 +113,7 @@ def v_jpeg(img):
 VARIANTS = {
     "rot90": v_rot90, "rot180": v_rot180, "rot270": v_rot270,
     "tilt10": v_tilt10, "tilt-15": v_tilt_15, "background": v_background,
-    "blur": v_blur, "glare": v_glare, "finger": v_finger, "lowres": v_lowres, "jpeg": v_jpeg,
+    "blur1": _blur(1.0), "blur2": _blur(1.6), "blur": v_blur, "blur3": _blur(3.0), "blur4": _blur(4.0), "glare": v_glare, "finger": v_finger, "lowres": v_lowres, "jpeg": v_jpeg,
 }
 QUICK = ["rot90", "rot180", "tilt10", "background", "blur"]
 
