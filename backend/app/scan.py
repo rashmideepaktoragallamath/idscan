@@ -571,3 +571,145 @@ def scan_images(images: list[np.ndarray]) -> dict:
     if config.DEBUG_TEXT:
         out["debug_text"] = lines
     return out
+
+
+_CHECK_RANK = {"valid": 3, "not_available": 2, "partial": 2, "invalid": 1, "not_found": 0}
+_ID_CHECK_KEYS = {
+    "aadhaar_number": "aadhaar_checksum",
+    "pan_number": "pan_format",
+    "licence_number": "licence_number_format",
+}
+
+
+def _filled_count(res: dict) -> int:
+    return sum(1 for v in (res.get("fields") or {}).values() if str(v or "").strip())
+
+
+def merge_results(front: dict, back: dict) -> dict:
+    """Combine front and back scan results (e.g. Aadhaar front details + back address) into one result."""
+    f_type = front.get("document_type", "unknown")
+    b_type = back.get("document_type", "unknown")
+    if f_type != "unknown" and b_type == "unknown":
+        primary, secondary = front, back
+    elif b_type != "unknown" and f_type == "unknown":
+        primary, secondary = back, front
+    elif f_type == b_type:
+        primary, secondary = (front, back) if _filled_count(front) >= _filled_count(back) else (back, front)
+    else:
+        primary, secondary = (front, back) if _filled_count(front) >= _filled_count(back) else (back, front)
+
+    doc_type = primary.get("document_type", "unknown")
+    supported = bool(primary.get("supported") or secondary.get("supported"))
+
+    f_fields = front.get("fields") or {}
+    b_fields = back.get("fields") or {}
+    f_checks = front.get("checks") or {}
+    b_checks = back.get("checks") or {}
+    f_conf = front.get("field_confidence") or {}
+    b_conf = back.get("field_confidence") or {}
+
+    fields: dict[str, str] = {}
+    field_confidence: dict[str, float] = {}
+    all_keys = list(dict.fromkeys([*f_fields.keys(), *b_fields.keys()]))
+    for k in all_keys:
+        fv = str(f_fields.get(k) or "").strip()
+        bv = str(b_fields.get(k) or "").strip()
+        if fv and not bv:
+            pick = "front"
+        elif bv and not fv:
+            pick = "back"
+        elif not fv and not bv:
+            fields[k] = ""
+            continue
+        elif k in _ID_CHECK_KEYS:
+            ck = _ID_CHECK_KEYS[k]
+            fr = _CHECK_RANK.get(str(f_checks.get(ck, "")), 0)
+            br = _CHECK_RANK.get(str(b_checks.get(ck, "")), 0)
+            if br > fr:
+                pick = "back"
+            elif fr > br:
+                pick = "front"
+            else:
+                pick = "back" if b_conf.get(k, 0.0) > f_conf.get(k, 0.0) else "front"
+        elif k == "address":
+            pick = "back" if len(bv) > len(fv) else "front"
+        else:
+            pick = "back" if b_conf.get(k, 0.0) > f_conf.get(k, 0.0) else "front"
+
+        chosen_val = fv if pick == "front" else bv
+        chosen_conf = f_conf.get(k) if pick == "front" else b_conf.get(k)
+        fields[k] = chosen_val
+        if isinstance(chosen_conf, (int, float)):
+            field_confidence[k] = chosen_conf
+
+    checks: dict = dict(primary.get("checks") or {})
+    for ck_src in (f_checks, b_checks):
+        for k, v in ck_src.items():
+            if k not in checks:
+                checks[k] = v
+            elif k in _ID_CHECK_KEYS.values():
+                if _CHECK_RANK.get(str(v), 0) > _CHECK_RANK.get(str(checks[k]), 0):
+                    checks[k] = v
+
+    # Drop single-side "missing field" warnings when the other side successfully supplied that field.
+    raw_warnings = [*(front.get("warnings") or []), *(back.get("warnings") or [])]
+    warnings: list[str] = []
+    seen: set[str] = set()
+    for w in raw_warnings:
+        wl = w.lower()
+        if fields.get("name") and "name could not be located" in wl:
+            continue
+        if fields.get("dob") and "date of birth was not found" in wl:
+            continue
+        if fields.get("aadhaar_number") and "no 12-digit aadhaar number" in wl:
+            continue
+        if fields.get("pan_number") and "no pan number" in wl:
+            continue
+        if fields.get("licence_number") and "no driving licence number" in wl:
+            continue
+        if doc_type != "unknown" and "could not recognise this document" in wl:
+            continue
+        if wl not in seen:
+            warnings.append(w)
+            seen.add(wl)
+
+    fm = front.get("meta") or {}
+    bm = back.get("meta") or {}
+    meta = {
+        "sides": 2,
+        "card_cropped": bool(fm.get("card_cropped") or bm.get("card_cropped")),
+        "rotated_deg": fm.get("rotated_deg") or bm.get("rotated_deg") or 0,
+        "deskew_deg": fm.get("deskew_deg") or bm.get("deskew_deg") or 0.0,
+        "enhanced_retry": bool(fm.get("enhanced_retry") or bm.get("enhanced_retry")),
+        "roi_reread": bool(fm.get("roi_reread") or bm.get("roi_reread")),
+        "quality_warnings": list(dict.fromkeys([*(fm.get("quality_warnings") or []), *(bm.get("quality_warnings") or [])])),
+    }
+
+    source = "qr" if front.get("source") == "qr" or back.get("source") == "qr" else "ocr"
+    out = {
+        "document_type": doc_type,
+        "supported": supported,
+        "source": source,
+        "fields": fields,
+        "checks": checks,
+        "field_confidence": field_confidence,
+        "meta": meta,
+        "warnings": warnings,
+    }
+    if config.DEBUG_TEXT:
+        out["debug_text"] = [*(front.get("debug_text") or []), "--- BACK ---", *(back.get("debug_text") or [])]
+    return out
+
+
+def scan_pair(front_images: list[np.ndarray], back_images: list[np.ndarray]) -> dict:
+    """Scan front and back images together, e.g. Aadhaar front (name/DOB) + back (address/QR)."""
+    # 1) Try QR first across both sides — Aadhaar's secure QR is on the back and holds every field.
+    qr_hit = _try_qr([*back_images, *front_images])
+    if qr_hit:
+        qr_hit["meta"]["sides"] = 2
+        return qr_hit
+
+    # 2) Otherwise scan each side independently so crop/rotation/deskew works separately per side.
+    front_res = scan_images(front_images)
+    back_res = scan_images(back_images)
+    return merge_results(front_res, back_res)

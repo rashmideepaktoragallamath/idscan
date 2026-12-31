@@ -4,7 +4,15 @@ import { useState } from "react";
 import type { ScanResult } from "@/lib/api";
 import { DOCS, describeChecks, maskValue } from "@/lib/documents";
 
-export default function ResultPanel({ result, onReset }: { result: ScanResult; onReset: () => void }) {
+export default function ResultPanel({
+  result,
+  onReset,
+  onAddBack,
+}: {
+  result: ScanResult;
+  onReset: () => void;
+  onAddBack?: () => void;
+}) {
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState(false);
 
@@ -51,11 +59,17 @@ export default function ResultPanel({ result, onReset }: { result: ScanResult; o
   const conf = result.field_confidence ?? {};
   const meta = result.meta;
   const adjustments: string[] = [];
+  if (meta?.sides === 2) adjustments.push("Front + back");
   if (meta?.card_cropped) adjustments.push("Auto-cropped");
   if (meta?.rotated_deg) adjustments.push(`Rotated ${meta.rotated_deg}°`);
   if (meta?.deskew_deg) adjustments.push(`Straightened ${Math.abs(meta.deskew_deg).toFixed(1)}°`);
   if (meta?.enhanced_retry) adjustments.push("Enhanced contrast");
   if (meta?.roi_reread) adjustments.push("Hi-res re-read");
+  const canAddBack =
+    Boolean(onAddBack) &&
+    result.document_type === "aadhaar" &&
+    !result.fields.address &&
+    meta?.sides !== 2;
 
   return (
     <section className="panel" aria-live="polite">
@@ -144,6 +158,11 @@ export default function ResultPanel({ result, onReset }: { result: ScanResult; o
         <button type="button" className="button button--primary" onClick={copyAll}>
           {copied ? "Copied" : "Copy as JSON"}
         </button>
+        {canAddBack && (
+          <button type="button" className="button" onClick={onAddBack}>
+            Add back side for address
+          </button>
+        )}
         <button type="button" className="button" onClick={onReset}>
           Scan another file
         </button>
