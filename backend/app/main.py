@@ -41,7 +41,12 @@ def health():
 
 
 @app.post("/api/scan")
-async def scan_document(request: Request, file: UploadFile = File(...), password: str | None = Form(None)):
+async def scan_document(
+    request: Request,
+    file: UploadFile = File(...),
+    back_file: UploadFile | None = File(None),
+    password: str | None = Form(None),
+):
     ratelimit.check(request)
     limit = config.MAX_FILE_MB * 1024 * 1024
     data = await file.read(limit + 1)
@@ -50,11 +55,23 @@ async def scan_document(request: Request, file: UploadFile = File(...), password
     if not data:
         raise HTTPException(400, "The file is empty.")
 
+    back_data: bytes | None = None
+    if back_file is not None:
+        back_data = await back_file.read(limit + 1)
+        if len(back_data) > limit:
+            raise HTTPException(413, f"Back-side file is larger than {config.MAX_FILE_MB} MB.")
+        if not back_data:
+            back_data = None
+
     start = time.perf_counter()
     async with _slots:  # at most N scans at once; others wait here
         try:
             images = await asyncio.to_thread(imaging.load_images, data, password)
-            result = await asyncio.to_thread(scan.scan_images, images)
+            if back_data is not None:
+                back_images = await asyncio.to_thread(imaging.load_images, back_data, password)
+                result = await asyncio.to_thread(scan.scan_pair, images, back_images)
+            else:
+                result = await asyncio.to_thread(scan.scan_images, images)
         except imaging.ScanError as e:
             raise HTTPException(422, detail={"code": e.code, "message": e.message})
         except Exception as e:
@@ -62,6 +79,7 @@ async def scan_document(request: Request, file: UploadFile = File(...), password
             raise HTTPException(500, "Something went wrong while reading the document.")
         finally:
             del data
+            del back_data
 
     result["processing_ms"] = int((time.perf_counter() - start) * 1000)
     log.info("scan done type=%s source=%s ms=%d", result["document_type"], result["source"], result["processing_ms"])

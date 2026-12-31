@@ -4,6 +4,7 @@ export const MAX_MB = Number(process.env.NEXT_PUBLIC_MAX_MB ?? 10);
 export type DocType = "aadhaar" | "pan" | "driving_licence" | "unknown";
 
 export interface ScanMeta {
+  sides?: number;
   card_cropped?: boolean;
   rotated_deg?: number;
   deskew_deg?: number;
@@ -33,9 +34,10 @@ export class ScanFailure extends Error {
   }
 }
 
-export async function scanFile(file: File, password?: string): Promise<ScanResult> {
+export async function scanFile(file: File, password?: string, backFile?: File): Promise<ScanResult> {
   const body = new FormData();
   body.append("file", file);
+  if (backFile) body.append("back_file", backFile);
   if (password) body.append("password", password);
 
   let res: Response;
