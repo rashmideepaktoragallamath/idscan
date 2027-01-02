@@ -5,6 +5,9 @@ MAX_FILE_MB = int(os.getenv("MAX_FILE_MB", "10"))
 MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "3"))
 # Longest image side (pixels) sent to the OCR engine. Bigger photos are shrunk.
 OCR_MAX_SIDE = int(os.getenv("OCR_MAX_SIDE", "1200"))
+# Small photos below this longest side are upscaled and gently sharpened before OCR (capped at 3x).
+OCR_MIN_SIDE = int(os.getenv("OCR_MIN_SIDE", "900"))
+OCR_ENABLE_UPSCALE = os.getenv("OCR_ENABLE_UPSCALE", "1") == "1"
 # Longest image side kept for QR reading (QR codes on cards are small and dense).
 QR_MAX_SIDE = int(os.getenv("QR_MAX_SIDE", "3000"))
 # How many scans may run at the same moment; the rest wait in a short queue.

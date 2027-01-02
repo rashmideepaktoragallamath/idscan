@@ -81,7 +81,8 @@ def test_licence_by_labels():
     assert "BENGALURU" in f["address"] and "MAIN ROAD" in f["address"]
     assert out["checks"]["licence_number_format"] == "valid"
     assert out["checks"]["expired"] is False
-    assert out["warnings"] == []
+    assert out["checks"]["underage_at_issue"] is True
+    assert any("under 18" in w for w in out["warnings"])
 
 
 def test_licence_number_formats():

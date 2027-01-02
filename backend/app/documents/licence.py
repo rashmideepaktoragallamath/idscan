@@ -253,6 +253,31 @@ def parse_text(lines: list[str]) -> dict:
         if checks["expired"]:
             warnings.append("The licence validity date has passed.")
 
+    # Cross-field date checks (catch misread dates with zero extra OCR).
+    dob_d = parse_date(dob)
+    issue_d = parse_date(issue)
+    if dob_d and dob_d > date.today():
+        checks["dob_plausible"] = "implausible"
+        warnings.append("The date of birth is in the future. Please check it.")
+    if dob_d and issue_d:
+        if issue_d < dob_d:
+            checks["issue_after_birth"] = False
+            warnings.append("The licence issue date is before the date of birth. A date may be misread.")
+        else:
+            checks["issue_after_birth"] = True
+            age = issue_d.year - dob_d.year - ((issue_d.month, issue_d.day) < (dob_d.month, dob_d.day))
+            checks["age_at_issue"] = age
+            if age < 18:
+                checks["underage_at_issue"] = True
+                warnings.append(
+                    f"Age at licence issue looks like {age} (under 18). "
+                    "In India, under 18 is only allowed for gearless scooters under 50cc; please check both dates."
+                )
+    if issue_d and expiry:
+        checks["expiry_after_issue"] = expiry >= issue_d
+        if not checks["expiry_after_issue"]:
+            warnings.append("The licence validity date is before the issue date. A date may be misread.")
+
     return {
         "source": "ocr",
         "fields": {
