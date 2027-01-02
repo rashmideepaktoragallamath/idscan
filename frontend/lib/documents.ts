@@ -104,6 +104,8 @@ export function describeChecks(result: ScanResult): CheckLine[] {
   }
   if (c.surname_initial === "match") out.push({ tone: "ok", text: "The 5th PAN letter matches the name." });
   if (c.surname_initial === "mismatch") out.push({ tone: "bad", text: "The 5th PAN letter does not match the name." });
+  if (c.holder_type_match === "match") out.push({ tone: "ok", text: "The 4th PAN letter matches the holder name style." });
+  if (c.holder_type_match === "mismatch") out.push({ tone: "bad", text: "The 4th PAN letter does not seem to match the holder name." });
 
   switch (c.licence_number_format) {
     case "valid":
@@ -121,6 +123,14 @@ export function describeChecks(result: ScanResult): CheckLine[] {
   }
   if (c.issue_year_in_number === "implausible")
     out.push({ tone: "bad", text: "The year inside the licence number looks wrong." });
+  if (c.dob_plausible === "implausible")
+    out.push({ tone: "bad", text: "The date of birth looks implausible." });
+  if (c.issue_after_birth === false)
+    out.push({ tone: "bad", text: "The licence issue date is before the date of birth." });
+  if (c.underage_at_issue === true)
+    out.push({ tone: "bad", text: "Age at licence issue looks under 18. Please check both dates." });
+  if (c.expiry_after_issue === false)
+    out.push({ tone: "bad", text: "The licence validity date is before the issue date." });
   if (c.expired === true) out.push({ tone: "bad", text: "The licence validity date has passed." });
   if (c.expired === false) out.push({ tone: "ok", text: "The licence is within its validity date." });
 

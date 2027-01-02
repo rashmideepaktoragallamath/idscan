@@ -60,9 +60,38 @@ def _load_pdf(data: bytes, password: str | None) -> list[np.ndarray]:
     return images
 
 
+def upscale_and_sharpen(img: np.ndarray, min_side: int | None = None) -> tuple[np.ndarray, bool]:
+    """Enlarge small/low-res card images with cubic interpolation and gentle unsharp masking.
+
+    Returns (processed_image, True) if upscaled, else (original_image, False).
+    """
+    target = config.OCR_MIN_SIDE if min_side is None else min_side
+    h, w = img.shape[:2]
+    longest = max(h, w)
+    if target <= 0 or longest <= 0 or longest >= target:
+        return img, False
+    scale = min(3.0, float(target) / float(longest))
+    if scale <= 1.05:
+        return img, False
+    up = cv2.resize(img, (max(1, int(round(w * scale))), max(1, int(round(h * scale)))), interpolation=cv2.INTER_CUBIC)
+    blur = cv2.GaussianBlur(up, (0, 0), 1.0)
+    sharp = cv2.addWeighted(up, 1.35, blur, -0.35, 0)
+    return sharp, True
+
+
+def prepare_for_ocr(img: np.ndarray) -> tuple[np.ndarray, bool]:
+    """Shrink huge images or upscale & sharpen small ones for OCR. Returns (img, upscaled)."""
+    h, w = img.shape[:2]
+    if max(h, w) > config.OCR_MAX_SIDE:
+        return _shrink(img, config.OCR_MAX_SIDE), False
+    if config.OCR_ENABLE_UPSCALE:
+        return upscale_and_sharpen(img)
+    return img, False
+
+
 def for_ocr(img: np.ndarray) -> np.ndarray:
-    """Smaller copy for the OCR engine (faster, less memory)."""
-    return _shrink(img, config.OCR_MAX_SIDE)
+    """Sized copy for the OCR engine (shrunk if huge, upscaled & sharpened if small)."""
+    return prepare_for_ocr(img)[0]
 
 
 def for_orientation_probe(img: np.ndarray) -> np.ndarray:

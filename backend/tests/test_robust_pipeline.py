@@ -273,6 +273,7 @@ def test_uncropped_fallback_beats_clipped_crop(monkeypatch):
     raw = np.full((400, 640, 3), 255, dtype=np.uint8)
     cropped = np.full((320, 520, 3), 255, dtype=np.uint8)
     monkeypatch.setattr(config, "OCR_ENABLE_CARD_CROP", True)
+    monkeypatch.setattr(config, "OCR_ENABLE_UPSCALE", False)
     monkeypatch.setattr(config, "OCR_ENABLE_ORIENTATION_RETRY", False)
     monkeypatch.setattr(config, "OCR_ENABLE_DESKEW", False)
     monkeypatch.setattr(config, "OCR_ENABLE_ROI_REREAD", False)

@@ -1,0 +1,31 @@
+{
+  "pan_sample.png": {
+    "document_type": "pan",
+    "fields": {
+      "pan_number": "ABCPK1234F",
+      "name": "RAHUL KUMAR",
+      "father_name": "MOHAN KUMAR",
+      "dob": "15/08/1994"
+    }
+  },
+  "aadhaar_front.png": {
+    "document_type": "aadhaar",
+    "back_file": "aadhaar_back.png",
+    "fields": {
+      "name": "RAHUL SHARMA",
+      "dob": "15/08/1995",
+      "gender": "Male",
+      "aadhaar_number": "XXXX XXXX 1234",
+      "pincode": "560038"
+    }
+  },
+  "licence_sample.png": {
+    "document_type": "driving_licence",
+    "fields": {
+      "licence_number": "KA01 20150012345",
+      "name": "PRIYA NAIR",
+      "dob": "02/03/1998",
+      "valid_till_non_transport": "01/03/2038"
+    }
+  }
+}

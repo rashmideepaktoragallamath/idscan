@@ -5,8 +5,9 @@ PAN format: 5 letters + 4 digits + 1 letter, e.g. ABCDE1234F.
  - 5th letter = first letter of the surname (for individuals) or of the name (others)
 """
 import re
+from datetime import date
 
-from .common import DATE_RE, clean_name, find_date, find_labeled, has_unpronounceable_word, name_from
+from .common import DATE_RE, clean_name, find_date, find_labeled, has_unpronounceable_word, name_from, parse_date
 
 # Text printed on the back of a PAN card.
 _BACK = re.compile(r"lost\s*/|someone'?s\s*lost|card\s*is\s*lost|return\s*to|nsdl|utiitsl|tin\s*info|pan\s*services", re.I)
@@ -18,6 +19,29 @@ ENTITY = {
     "A": "Association of Persons", "T": "Trust", "B": "Body of Individuals",
     "L": "Local Authority", "J": "Artificial Juridical Person", "G": "Government",
 }
+_COMPANY_WORDS = re.compile(r"\b(PVT|PRIVATE|LIMITED|LTD|LLP|CORPORATION|CORP|INC|COMPANY|BANK|ENTERPRISES|INDUSTRIES|HOLDINGS)\b", re.I)
+_TRUST_WORDS = re.compile(r"\b(TRUST|FOUNDATION|CHARITABLE|SOCIETY|SAMITI|INSTITUTE)\b", re.I)
+_GOVT_WORDS = re.compile(r"\b(GOVERNMENT|GOVT|MINISTRY|DEPARTMENT|MUNICIPAL|CORPORATION|BOARD|AUTHORITY|UNIVERSITY)\b", re.I)
+_HUF_WORDS = re.compile(r"\bH\.?U\.?F\.?\b|HINDU\s+UNDIVIDED", re.I)
+
+
+def _holder_type_consistent(code: str, name: str) -> str | None:
+    """Return 'match', 'mismatch', or None when there isn't enough evidence to tell."""
+    if not code or not name:
+        return None
+    if code == "P":
+        if _COMPANY_WORDS.search(name) or _TRUST_WORDS.search(name) or _HUF_WORDS.search(name) or _GOVT_WORDS.search(name):
+            return "mismatch"
+        return "match"
+    if code == "C":
+        return "match" if _COMPANY_WORDS.search(name) else "mismatch"
+    if code == "H":
+        return "match" if _HUF_WORDS.search(name) else "mismatch"
+    if code == "T":
+        return "match" if _TRUST_WORDS.search(name) else "mismatch"
+    if code == "G":
+        return "match" if _GOVT_WORDS.search(name) else "mismatch"
+    return None
 
 # OCR often confuses these. Fix them by position (letters first, digits in the middle).
 _TO_LETTER = {"0": "O", "1": "I", "5": "S", "8": "B", "2": "Z", "6": "G"}
@@ -221,6 +245,22 @@ def parse_text(lines: list[str]) -> dict:
         checks["surname_initial"] = "match" if pan[4] in initials else "mismatch"
         if pan[4] not in initials:
             warnings.append("The 5th PAN character does not match the name. Please check both.")
+
+    # Cross-field checks: holder-type letter vs name, and DOB plausibility.
+    pan_code = pan[3] if pan else (partial_pan[3] if partial_pan else "")
+    ht_match = _holder_type_consistent(pan_code, name) if entity else None
+    if ht_match is not None:
+        checks["holder_type_match"] = ht_match
+        if ht_match == "mismatch":
+            warnings.append(
+                f"The 4th PAN character '{pan_code}' ({entity}) does not seem to match the name '{name}'. "
+                "A character or name may be misread."
+            )
+    dob_d = parse_date(dob)
+    if dob_d and dob_d > date.today():
+        checks["dob_plausible"] = "implausible"
+        warnings.append("The date of birth is in the future. Please check it.")
+
     if not name:
         warnings.append("Name could not be located reliably. Please check it.")
     if not dob:

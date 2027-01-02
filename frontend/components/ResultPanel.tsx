@@ -64,6 +64,7 @@ export default function ResultPanel({
   if (meta?.rotated_deg) adjustments.push(`Rotated ${meta.rotated_deg}°`);
   if (meta?.deskew_deg) adjustments.push(`Straightened ${Math.abs(meta.deskew_deg).toFixed(1)}°`);
   if (meta?.enhanced_retry) adjustments.push("Enhanced contrast");
+  if (meta?.upscaled) adjustments.push("Upscaled");
   if (meta?.roi_reread) adjustments.push("Hi-res re-read");
   const canAddBack =
     Boolean(onAddBack) &&

@@ -12,11 +12,12 @@ import gzip
 import re
 import sys
 import zlib
+from datetime import date
 
 import defusedxml.ElementTree as ET
 
 from ..validators import is_valid_aadhaar, mask_aadhaar
-from .common import has_unpronounceable_word
+from .common import has_unpronounceable_word, parse_date
 
 # The secure QR text is one very long decimal number (about 5,000 to 7,000 digits). Python 3.10.7+ and
 # 3.11+ refuse to turn a string of more than 4,300 digits into an int, which made every real secure QR
@@ -286,6 +287,18 @@ def parse_text(lines: list[str]) -> dict:
         warnings.append("Date of birth was not found.")
 
     vid = _VID.search(text)
+    checks: dict = {
+        "aadhaar_checksum": checksum,
+        "signature_verified": False,
+    }
+    if dob:
+        dob_d = parse_date(dob)
+        if dob_d and (dob_d > date.today() or dob_d.year < 1900):
+            checks["dob_plausible"] = "implausible"
+            warnings.append("The date of birth looks implausible. Please check it.")
+        elif re.fullmatch(r"\d{4}", dob) and (int(dob) > date.today().year or int(dob) < 1900):
+            checks["dob_plausible"] = "implausible"
+            warnings.append("The year of birth looks implausible. Please check it.")
 
     return {
         "source": "ocr",
@@ -298,10 +311,7 @@ def parse_text(lines: list[str]) -> dict:
             "pincode": pincode,
             "vid": ("XXXX XXXX XXXX " + re.sub(r"\D", "", vid.group(1))[-4:]) if vid else "",
         },
-        "checks": {
-            "aadhaar_checksum": checksum,
-            "signature_verified": False,
-        },
+        "checks": checks,
         "warnings": warnings,
     }
 

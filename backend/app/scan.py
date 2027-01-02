@@ -40,6 +40,7 @@ class _PageOcr:
     rotated_deg: int = 0
     deskew_deg: float = 0.0
     enhanced_retry: bool = False
+    upscaled: bool = False
     roi_reread: bool = False
     quality_warnings: list[str] | None = None
 
@@ -234,7 +235,7 @@ def _process_page(raw_img: np.ndarray, deadline: float | None = None) -> _PageOc
             page_full, card_cropped = raw_img, False
 
     quality_warnings = imaging.assess_quality(page_full)
-    ocr_img = imaging.for_ocr(page_full)
+    ocr_img, upscaled = imaging.prepare_for_ocr(page_full)
     items, rows = _run_ocr_on(ocr_img)
     cur_eval = _evaluate_pass(items, rows)
     rotated_deg = 0
@@ -316,6 +317,7 @@ def _process_page(raw_img: np.ndarray, deadline: float | None = None) -> _PageOc
         rotated_deg=rotated_deg,
         deskew_deg=deskew_deg,
         enhanced_retry=enhanced_retry,
+        upscaled=upscaled,
         quality_warnings=quality_warnings,
     )
 
@@ -519,6 +521,7 @@ def scan_images(images: list[np.ndarray]) -> dict:
         "rotated_deg": next((p.rotated_deg for p in pages if p.rotated_deg), 0),
         "deskew_deg": next((p.deskew_deg for p in pages if p.deskew_deg), 0.0),
         "enhanced_retry": any(p.enhanced_retry for p in pages),
+        "upscaled": any(p.upscaled for p in pages),
         "roi_reread": False,
         "quality_warnings": list(dict.fromkeys(w for p in pages for w in (p.quality_warnings or []))),
     }
@@ -681,6 +684,7 @@ def merge_results(front: dict, back: dict) -> dict:
         "rotated_deg": fm.get("rotated_deg") or bm.get("rotated_deg") or 0,
         "deskew_deg": fm.get("deskew_deg") or bm.get("deskew_deg") or 0.0,
         "enhanced_retry": bool(fm.get("enhanced_retry") or bm.get("enhanced_retry")),
+        "upscaled": bool(fm.get("upscaled") or bm.get("upscaled")),
         "roi_reread": bool(fm.get("roi_reread") or bm.get("roi_reread")),
         "quality_warnings": list(dict.fromkeys([*(fm.get("quality_warnings") or []), *(bm.get("quality_warnings") or [])])),
     }

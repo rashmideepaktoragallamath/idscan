@@ -9,6 +9,7 @@ export interface ScanMeta {
   rotated_deg?: number;
   deskew_deg?: number;
   enhanced_retry?: boolean;
+  upscaled?: boolean;
   roi_reread?: boolean;
   quality_warnings?: string[];
 }
